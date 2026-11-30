@@ -4,16 +4,22 @@
 
 import { setupCa } from "core/util/ca";
 import * as vscode from "vscode";
+import { bootPerf, bootPerfStart } from "./util/bootPerf";
 
 export { default as buildTimestamp } from "./.buildTimestamp";
 
 async function dynamicImportAndActivate(context: vscode.ExtensionContext) {
+  bootPerf("setupCa: start");
   await setupCa();
+  bootPerf("setupCa: done");
+  bootPerf("dynamic import ./activation/activate: start");
   const { activateExtension } = await import("./activation/activate");
+  bootPerf("dynamic import ./activation/activate: done");
   return await activateExtension(context);
 }
 
 export function activate(context: vscode.ExtensionContext) {
+  bootPerfStart();
   return dynamicImportAndActivate(context).catch((e) => {
     console.log("Error activating extension: ", e);
     vscode.window

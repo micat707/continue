@@ -20,12 +20,16 @@ const codiconFontFace = document.createElement("style");
 codiconFontFace.textContent = `@font-face { font-family: "codicon"; font-display: block; src: url("${codiconFontUrl}") format("truetype"); }`;
 document.head.appendChild(codiconFontFace);
 import { persistor, store } from "./redux/store";
+import { bootPerf } from "./util/bootPerf";
+
+bootPerf("GUI: module evaluated (bundle parsed)");
 
 (async () => {
   const container = document.getElementById("root") as HTMLElement;
 
   // Create React root
   const root = ReactDOM.createRoot(container);
+  bootPerf("GUI: React root created");
 
   root.render(
     <React.StrictMode>
@@ -36,4 +40,15 @@ import { persistor, store } from "./redux/store";
       </Provider>
     </React.StrictMode>,
   );
+  bootPerf("GUI: root.render called");
+
+  // PersistGate rehydration is often the slowest boot step (parsing the full
+  // persisted sessions history from localStorage). Mark when it unblocks.
+  const unsub = persistor.subscribe(() => {
+    const bootstrapped = persistor.getState().bootstrapped;
+    if (bootstrapped) {
+      bootPerf("GUI: redux-persist rehydration complete");
+      unsub();
+    }
+  });
 })();

@@ -129,20 +129,38 @@ export class Core {
     private readonly messenger: IMessenger<ToCoreProtocol, FromCoreProtocol>,
     private readonly ide: IDE,
   ) {
+    const coreBootStart = performance.now();
+    const coreBoot = (label: string) => {
+      console.log(
+        `[coreBoot] +${(performance.now() - coreBootStart).toFixed(1)}ms ${label}`,
+      );
+    };
+
+    coreBoot("Core ctor: enter");
     try {
       // Ensure .continue directory is created
+      coreBoot("Core ctor: before migrateV1DevDataFiles");
       migrateV1DevDataFiles();
+      coreBoot("Core ctor: migrateV1DevDataFiles done");
 
+      coreBoot("Core ctor: before getIdeInfo/getIdeSettings requests");
       const ideInfoPromise = messenger.request("getIdeInfo", undefined);
       const ideSettingsPromise = messenger.request("getIdeSettings", undefined);
-      this.configHandler = new ConfigHandler(this.ide, this.llmLogger);
+      coreBoot("Core ctor: IDE info/settings requests issued (not awaited)");
 
+      coreBoot("Core ctor: before new ConfigHandler()");
+      this.configHandler = new ConfigHandler(this.ide, this.llmLogger);
+      coreBoot("Core ctor: new ConfigHandler() done");
+
+      coreBoot("Core ctor: before DocsService.createSingleton()");
       this.docsService = DocsService.createSingleton(
         this.configHandler,
         this.ide,
         this.messenger,
       );
+      coreBoot("Core ctor: DocsService.createSingleton() done");
 
+      coreBoot("Core ctor: before MCPManagerSingleton.getInstance()");
       MCPManagerSingleton.getInstance().onConnectionsRefreshed = () => {
         void this.configHandler.reloadConfig("MCP Connections refreshed");
 
@@ -158,14 +176,18 @@ export class Core {
           });
         }
       };
+      coreBoot("Core ctor: MCPManagerSingleton callback registered");
 
+      coreBoot("Core ctor: before new CodebaseIndexer()");
       this.codeBaseIndexer = new CodebaseIndexer(
         this.configHandler,
         this.ide,
         this.messenger,
         this.globalContext.get("indexingPaused"),
       );
+      coreBoot("Core ctor: new CodebaseIndexer() done");
 
+      coreBoot("Core ctor: before configHandler.onConfigUpdate()");
       this.configHandler.onConfigUpdate((result) => {
         void (async () => {
           const serializedResult =
@@ -193,13 +215,17 @@ export class Core {
           }
         })();
       });
+      coreBoot("Core ctor: configHandler.onConfigUpdate() registered");
 
       // Dev Data Logger
+      coreBoot("Core ctor: before DataLogger.getInstance()");
       const dataLogger = DataLogger.getInstance();
       dataLogger.core = this;
       dataLogger.ideInfoPromise = ideInfoPromise;
       dataLogger.ideSettingsPromise = ideSettingsPromise;
+      coreBoot("Core ctor: DataLogger.getInstance() done");
 
+      coreBoot("Core ctor: initial indexing callback scheduled (not awaited)");
       void ideSettingsPromise.then((ideSettings) => {
         // Index on initialization
         void this.ide.getWorkspaceDirs().then(async (dirs) => {
@@ -236,6 +262,9 @@ export class Core {
         }
         return config.selectedModelByRole.autocomplete ?? undefined;
       };
+      coreBoot("Core ctor: getLlm closure ready");
+
+      coreBoot("Core ctor: before new CompletionProvider()");
       this.completionProvider = new CompletionProvider(
         this.configHandler,
         ide,
@@ -243,8 +272,11 @@ export class Core {
         (e) => {},
         (..._) => Promise.resolve([]),
       );
+      coreBoot("Core ctor: new CompletionProvider() done");
 
+      coreBoot("Core ctor: before CodebaseRulesCache.getInstance()");
       const codebaseRulesCache = CodebaseRulesCache.getInstance();
+      coreBoot("Core ctor: CodebaseRulesCache.getInstance() done");
       void codebaseRulesCache
         .refresh(ide)
         .catch((e) =>
@@ -255,6 +287,11 @@ export class Core {
             "Initial codebase rules post-walkdir/load reload",
           );
         });
+      coreBoot(
+        "Core ctor: codebase rules cache refresh scheduled (not awaited)",
+      );
+
+      coreBoot("Core ctor: before NextEditProvider.initialize()");
       this.nextEditProvider = NextEditProvider.initialize(
         this.configHandler,
         ide,
@@ -263,8 +300,12 @@ export class Core {
         (..._) => Promise.resolve([]),
         "fineTuned",
       );
+      coreBoot("Core ctor: NextEditProvider.initialize() done");
 
+      coreBoot("Core ctor: before registerMessageHandlers()");
       this.registerMessageHandlers(ideSettingsPromise);
+      coreBoot("Core ctor: registerMessageHandlers() done");
+      coreBoot("Core ctor: END");
     } catch (error) {
       Logger.error(error);
       throw error; // Re-throw to prevent partially initialized core

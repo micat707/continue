@@ -382,12 +382,6 @@
         "group": "Continue"
       },
       {
-        "command": "continue.focusContinueInput",
-        "category": "Continue",
-        "title": "Add Highlighted Code to Context and Clear Chat",
-        "group": "Continue"
-      },
-      {
         "command": "continue.focusContinueInputWithoutClear",
         "category": "Continue",
         "title": "Add to Chat",

@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "13-工具卡片路由与状态模型对比.md",
+                "file": "09-构建与打包脚本速查.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "13-工具卡片路由与状态模型对比"
+              "title": "09-构建与打包脚本速查"
             }
           }
         ]
@@ -190,21 +190,21 @@
   },
   "active": "4bede899621a5b8a",
   "lastOpenFiles": [
-    "12-Kiro的ACP工具与扩展方法清单.md",
-    "13-工具卡片路由与状态模型对比.md",
-    "09-构建与打包脚本速查.md",
+    "00-Continue整体架构总图.md",
+    "05-Continue的Diff生成与渲染.md",
+    "06-Continue的OpenAI-Adapters协议转换.md",
+    "07-Continue从页面Chat到streamChat的调用链路.md",
     "08-改造Continue为右侧锁死Chat面板.md",
+    "09-构建与打包脚本速查.md",
     "10-Kiro从Continue到自研的演变对照.md",
+    "13-工具卡片路由与状态模型对比.md",
+    "12-Kiro的ACP工具与扩展方法清单.md",
     "11-把Continue内置进fork发行版.md",
     "04-VSCode-Chat-Participant-API.md",
     "03-VSCode-Webview-API.md",
     "02-Continue如何实现VSCode钩子与接口.md",
-    "00-Continue整体架构总图.md",
-    "07-Continue从页面Chat到streamChat的调用链路.md",
-    "06-Continue的OpenAI-Adapters协议转换.md",
     "02-Continue的Agent-Harness实现.md",
     "01-实现一个类Continue的带界面插件.md",
-    "05-Continue的Diff生成与渲染.md",
     "00-总览-MOC.md"
   ]
 }

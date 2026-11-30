@@ -15,6 +15,7 @@ import Hooks from "./pages/Hooks";
 import Power from "./pages/Power";
 import ThemePage from "./styles/ThemePage";
 import { ROUTES } from "./util/navigation";
+import { bootPerf } from "./util/bootPerf";
 
 // The extension injects `window.initialRoute` into the webview HTML
 // (see ContinueGUIWebviewViewProvider.getSidebarContent) so the full-screen
@@ -101,6 +102,7 @@ if (typeof window !== "undefined") {
   most of which interact with redux etc.
 */
 function App() {
+  bootPerf("GUI: App component render");
   return (
     <VscThemeProvider>
       <MainEditorProvider>

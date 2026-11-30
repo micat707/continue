@@ -30,6 +30,7 @@ import {
   preloadSessions,
   refreshSessionMetadata,
 } from "../redux/thunks/session";
+import { bootPerf } from "../util/bootPerf";
 import { updateFileSymbolsFromHistory } from "../redux/thunks/updateFileSymbols";
 import {
   setDocumentStylesFromLocalStorage,
@@ -114,14 +115,19 @@ function ParallelListeners() {
   // Load config from the IDE
   useEffect(() => {
     async function initialLoadConfig() {
+      bootPerf("GUI: initialLoadConfig request START");
       dispatch(setIsSessionMetadataLoading(true));
       dispatch(setConfigLoading(true));
       const result = await ideMessenger.request(
         "config/getSerializedProfileInfo",
         undefined,
       );
+      bootPerf(
+        `GUI: config/getSerializedProfileInfo returned (${result.status})`,
+      );
       if (result.status === "success") {
         await handleConfigUpdate(true, result.content);
+        bootPerf("GUI: handleConfigUpdate done");
       }
       dispatch(setConfigLoading(false));
       if (initialSessionId) {
@@ -131,6 +137,7 @@ function ParallelListeners() {
             saveCurrentSession: false,
           }),
         );
+        bootPerf("GUI: initial loadSession done");
       }
     }
     void initialLoadConfig();

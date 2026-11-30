@@ -35,10 +35,21 @@ export class VsCodeWebviewProtocol
       this.listeners.set(messageType, []);
     }
     this.listeners.get(messageType)?.push(handler);
+
+    const key = String(messageType);
+    const pending = this.pendingMessages.get(key);
+    if (pending?.length) {
+      this.pendingMessages.delete(key);
+      for (const msg of pending) {
+        void this._handleMessage?.(msg);
+      }
+    }
   }
 
   _webview?: vscode.Webview;
   _webviewListener?: vscode.Disposable;
+  private _handleMessage?: (msg: Message) => Promise<void>;
+  private pendingMessages = new Map<string, Message[]>();
 
   get webview(): vscode.Webview | undefined {
     return this._webview;
@@ -58,6 +69,13 @@ export class VsCodeWebviewProtocol
 
       const handlers =
         this.listeners.get(msg.messageType as keyof FromWebviewProtocol) || [];
+      if (handlers.length === 0) {
+        const key = String(msg.messageType);
+        const queue = this.pendingMessages.get(key) ?? [];
+        if (queue.length < 20) queue.push(msg);
+        this.pendingMessages.set(key, queue);
+        return;
+      }
       for (const handler of handlers) {
         try {
           const response = await handler(msg);
@@ -116,6 +134,7 @@ export class VsCodeWebviewProtocol
       }
     };
 
+    this._handleMessage = handleMessage;
     this._webviewListener = this._webview.onDidReceiveMessage(handleMessage);
   }
 

@@ -26,7 +26,7 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { exec, execFile, execFileSync } from "child_process";
+import { exec } from "child_process";
 import * as vscode from "vscode";
 import {
   CompositeBackend,
@@ -66,67 +66,127 @@ interface DetectedShell {
 
 let cachedShell: DetectedShell | undefined;
 let cachedShellAt = 0;
-/**
- * Shared in-flight detection. Both the activation prewarm and the chat
- * request path await this SAME promise, so a first message that arrives
- * before prewarm finishes never spawns a second (synchronous) powershell.
- */
-let shellDetectionPromise: Promise<DetectedShell> | undefined;
 
-function powerShellVersion(exe: string): string {
+interface PowerShellCandidate {
+  exe: string;
+  family: "powershell5" | "powershell7";
+  version: string;
+}
+
+function isExistingFile(filePath: string | undefined): boolean {
+  if (!filePath) return false;
   try {
-    const out = execFileSync(
-      exe,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$PSVersionTable.PSVersion.ToString()",
-      ],
-      { timeout: 5000, encoding: "utf8" },
-    ).trim();
-    return out || (exe.toLowerCase().includes("pwsh") ? "7" : "5.1");
+    return fs.statSync(filePath).isFile();
   } catch {
-    return exe.toLowerCase().includes("pwsh") ? "7" : "5.1";
+    return false;
   }
+}
+
+/**
+ * Kiro-style PowerShell lookup without spawning anything.
+ * Only file system checks are used, so this stays cheap on startup.
+ */
+function findPowerShellCandidate(): PowerShellCandidate | undefined {
+  const configured = vscode.env.shell || "";
+  const configuredLower = configured.toLowerCase();
+  if (isExistingFile(configured)) {
+    if (configuredLower.includes("pwsh")) {
+      return { exe: configured, family: "powershell7", version: "7" };
+    }
+    if (configuredLower.includes("powershell")) {
+      return { exe: configured, family: "powershell5", version: "5.1" };
+    }
+  }
+
+  for (const base of [
+    process.env.ProgramFiles,
+    process.env.ProgramW6432,
+    process.env["ProgramFiles(x86)"],
+  ]) {
+    if (!base) continue;
+    const dir = path.join(base, "PowerShell");
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const version of entries
+      .filter((name) => /^\d+$/.test(name))
+      .map(Number)
+      .sort((a, b) => b - a)) {
+      const exe = path.join(dir, String(version), "pwsh.exe");
+      if (isExistingFile(exe)) {
+        return { exe, family: "powershell7", version: "7" };
+      }
+    }
+  }
+
+  const pathEnv = process.env.PATH ?? process.env.Path ?? "";
+  for (const name of ["pwsh.exe", "powershell.exe"]) {
+    for (const dir of pathEnv.split(path.delimiter)) {
+      if (!dir) continue;
+      const exe = path.join(dir, name);
+      if (!isExistingFile(exe)) continue;
+      return name === "pwsh.exe"
+        ? { exe, family: "powershell7", version: "7" }
+        : { exe, family: "powershell5", version: "5.1" };
+    }
+  }
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const windowsApps = path.join(localAppData, "Microsoft", "WindowsApps");
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(windowsApps);
+    } catch {
+      entries = [];
+    }
+    for (const name of entries) {
+      if (!/^Microsoft\.PowerShell_/i.test(name)) continue;
+      const exe = path.join(windowsApps, name, "pwsh.exe");
+      if (isExistingFile(exe)) {
+        return { exe, family: "powershell7", version: "7" };
+      }
+    }
+  }
+
+  const windowsDir = process.env.windir ?? process.env.SystemRoot;
+  if (windowsDir) {
+    const exe = path.join(
+      windowsDir,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
+    if (isExistingFile(exe)) {
+      return { exe, family: "powershell5", version: "5.1" };
+    }
+  }
+
+  return undefined;
 }
 
 function detectShell(): DetectedShell {
   const now = Date.now();
-  // Long TTL: version detection spawns powershell.exe synchronously (slow).
-  // A mid-session shell switch is unrealistic; re-spawning per minute would
-  // add a multi-second stall to the first request of every minute.
   if (cachedShell && now - cachedShellAt < 10 * 60_000) return cachedShell;
-  // Async detection is already in flight - return a conservative provisional
-  // shell instead of spawning a second one synchronously. (Windows assumes
-  // PowerShell 5.1: no `&&`, which is the safe guidance.)
-  if (shellDetectionPromise) {
-    const raw = (vscode.env.shell || "").toLowerCase();
-    if (raw.includes("pwsh")) {
-      return { raw, family: "powershell7", version: "7", supportsAmp: true };
-    }
-    if (raw.includes("powershell")) {
-      return { raw, family: "powershell5", version: "5.1", supportsAmp: false };
-    }
-    if (os.platform() === "win32") {
-      return { raw, family: "powershell5", version: "5.1", supportsAmp: false };
-    }
-    return { raw, family: "posix", version: "", supportsAmp: true };
-  }
+
   const raw = (vscode.env.shell || "").toLowerCase();
   let s: DetectedShell;
   if (raw.includes("pwsh")) {
     s = {
       raw,
       family: "powershell7",
-      version: powerShellVersion("pwsh"),
+      version: "7",
       supportsAmp: true,
     };
   } else if (raw.includes("powershell")) {
     s = {
       raw,
       family: "powershell5",
-      version: powerShellVersion("powershell"),
+      version: "5.1",
       supportsAmp: false,
     };
   } else if (raw.includes("cmd")) {
@@ -138,12 +198,23 @@ function detectShell(): DetectedShell {
     raw.includes("fish")
   ) {
     s = { raw, family: "posix", version: "", supportsAmp: true };
+  } else if (os.platform() === "win32") {
+    const candidate = findPowerShellCandidate();
+    s = candidate
+      ? {
+          raw: candidate.exe.toLowerCase(),
+          family: candidate.family,
+          version: candidate.version,
+          supportsAmp: candidate.family === "powershell7",
+        }
+      : {
+          raw: (process.env.COMSPEC || "cmd.exe").toLowerCase(),
+          family: "cmd",
+          version: "",
+          supportsAmp: true,
+        };
   } else {
-    // No shell path known: assume the platform default.
-    s =
-      os.platform() === "win32"
-        ? { raw, family: "powershell5", version: "5.1", supportsAmp: false }
-        : { raw, family: "posix", version: "", supportsAmp: true };
+    s = { raw, family: "posix", version: "", supportsAmp: true };
   }
   cachedShell = s;
   cachedShellAt = now;
@@ -373,75 +444,18 @@ function shellPathMapping(
 
 /** All folders currently shown in the Explorer, in order. */
 /**
- * Async shell detection (execFile, never blocks the extension host thread).
- * Callers share a single in-flight promise: even if the first chat request
- * arrives while the activation prewarm is still running, it awaits the same
- * spawn instead of starting another one. No sync spawn on the request path.
+ * Async shell detection.
+ *
+ * This deliberately avoids spawning `powershell.exe` / `pwsh.exe`: on Windows
+ * process creation can block the extension host for 1-3 seconds. The shell
+ * family inferred from `vscode.env.shell` is enough for the command guidance,
+ * so use a conservative version string instead.
  */
 export function detectShellAsync(): Promise<DetectedShell> {
-  const now = Date.now();
-  if (cachedShell && now - cachedShellAt < 10 * 60_000) {
-    return Promise.resolve(cachedShell);
-  }
-  if (shellDetectionPromise) {
-    return shellDetectionPromise;
-  }
-
-  const raw = (vscode.env.shell || "").toLowerCase();
-  const isPwsh = raw.includes("pwsh");
-  const isPowerShell = isPwsh || raw.includes("powershell");
-  const isCmd = raw.includes("cmd");
-  const isPosix =
-    raw.includes("bash") ||
-    raw.includes("sh") ||
-    raw.includes("zsh") ||
-    raw.includes("fish");
-
-  // cmd/posix/other needs no spawn - fill the cache synchronously.
-  if (isCmd || isPosix || (!isPowerShell && os.platform() !== "win32")) {
-    return Promise.resolve(detectShell());
-  }
-
-  // PowerShell family: spawn once asynchronously and fill the shared cache.
-  const exe = isPwsh ? "pwsh" : "powershell";
-  const family: DetectedShell["family"] = isPwsh
-    ? "powershell7"
-    : "powershell5";
-  const fallbackVersion = isPwsh ? "7" : "5.1";
-  shellDetectionPromise = new Promise<DetectedShell>((resolve) => {
-    execFile(
-      exe,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$PSVersionTable.PSVersion.ToString()",
-      ],
-      { timeout: 5000, encoding: "utf8" },
-      (err: Error | null, stdout?: string) => {
-        const version =
-          err || !stdout?.trim() ? fallbackVersion : stdout.trim();
-        const shell: DetectedShell = {
-          raw,
-          family,
-          version,
-          supportsAmp: isPwsh,
-        };
-        cachedShell = shell;
-        cachedShellAt = Date.now();
-        shellDetectionPromise = undefined;
-        resolve(shell);
-      },
-    );
-  });
-  return shellDetectionPromise;
+  return Promise.resolve(detectShell());
 }
 
-/**
- * Pre-warm the shell detection cache at activation (~1-3s on Windows PS).
- * Fire-and-forget; the shared promise means a concurrent first request
- * simply awaits this instead of spawning again.
- */
+/** Kept for callers that warm the cache at activation; now effectively free. */
 export function prewarmShellDetection(): void {
   void detectShellAsync().catch(() => {
     // non-fatal

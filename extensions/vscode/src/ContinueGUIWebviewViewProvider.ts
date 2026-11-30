@@ -4,6 +4,7 @@ import { getTheme } from "./util/getTheme";
 import { getExtensionVersion, getvsCodeUriScheme } from "./util/util";
 import { getExtensionUri, getNonce, getUniqueId } from "./util/vscode";
 import { VsCodeWebviewProtocol } from "./webviewProtocol";
+import { bootPerf } from "./util/bootPerf";
 
 import type { FileEdit } from "core";
 
@@ -34,10 +35,12 @@ export class ContinueGUIWebviewViewProvider
         this.webviewProtocol.webview = webviewView.webview;
       }
     });
+    bootPerf("GUI webview: resolveWebviewView enter");
     webviewView.webview.html = this.getSidebarContent(
       this.extensionContext,
       webviewView,
     );
+    bootPerf("GUI webview: HTML assigned");
   }
 
   private _webview?: vscode.Webview;

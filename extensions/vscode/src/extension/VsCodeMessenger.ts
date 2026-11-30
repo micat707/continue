@@ -56,6 +56,7 @@ import {
   updatePermissionsLayer,
 } from "../deepagents/permissionsPanel";
 import { setSyncedToolSettings } from "../deepagents/toolPolicyBridge";
+import { bootPerf } from "../util/bootPerf";
 
 import { VsCodeExtension } from "./VsCodeExtension";
 
@@ -138,21 +139,31 @@ export class VsCodeMessenger {
     private readonly context: vscode.ExtensionContext,
     private readonly vsCodeExtension: VsCodeExtension,
   ) {
+    bootPerf("VsCodeMessenger ctor: enter");
+
     // Wire the webview protocol into the HITL bridge so DeepAgentLLM can ask the
     // GUI to render approval cards without importing the protocol directly.
+    bootPerf("VsCodeMessenger ctor: before setHitlProtocol()");
     setHitlProtocol(webviewProtocol);
+    bootPerf("VsCodeMessenger ctor: setHitlProtocol() done");
 
     // Wire the protocol into the user_input bridge so the `user_input` tool can
     // render its inline question card and wait for the user's answer.
+    bootPerf("VsCodeMessenger ctor: before setUserInputProtocol()");
     setUserInputProtocol(webviewProtocol);
+    bootPerf("VsCodeMessenger ctor: setUserInputProtocol() done");
 
     // Wire the same protocol into the execute-progress bridge so the DeepAgent
     // `execute` backend can stream live command output to the GUI's card.
+    bootPerf("VsCodeMessenger ctor: before setExecuteProgressProtocol()");
     setExecuteProgressProtocol(webviewProtocol);
+    bootPerf("VsCodeMessenger ctor: setExecuteProgressProtocol() done");
 
     // Warm the shell detection cache in the background so the first chat
     // request's environment blocks don't wait for a powershell.exe spawn.
+    bootPerf("VsCodeMessenger ctor: before prewarmShellDetection()");
     prewarmShellDetection();
+    bootPerf("VsCodeMessenger ctor: prewarmShellDetection() returned");
 
     // Build marker: makes it obvious in the Extension Host console whether the
     // running bundle includes the micat environment-context handlers.

@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { bootPerf } from "../util/bootPerf";
 
 import { IContextProvider } from "core";
 import { ConfigHandler } from "core/config/ConfigHandler";
@@ -169,8 +170,17 @@ export class VsCodeExtension {
     }
   }
 
-  constructor(context: vscode.ExtensionContext) {
+  constructor(
+    context: vscode.ExtensionContext,
+    options?: {
+      sidebar?: ContinueGUIWebviewViewProvider;
+      windowId?: string;
+    },
+  ) {
+    bootPerf("VsCodeExtension ctor: enter");
+    bootPerf("VsCodeExtension ctor: before new EditDecorationManager()");
     this.editDecorationManager = new EditDecorationManager(context);
+    bootPerf("VsCodeExtension ctor: new EditDecorationManager() done");
 
     let resolveWebviewProtocol: any = undefined;
     this.webviewProtocolPromise = new Promise<VsCodeWebviewProtocol>(
@@ -178,10 +188,14 @@ export class VsCodeExtension {
         resolveWebviewProtocol = resolve;
       },
     );
+    bootPerf("VsCodeExtension ctor: before new VsCodeIde()");
     this.ide = new VsCodeIde(this.webviewProtocolPromise, context);
+    bootPerf("VsCodeExtension ctor: new VsCodeIde() done");
+    bootPerf("VsCodeExtension ctor: before new VsCodeIdeUtils()");
     this.ideUtils = new VsCodeIdeUtils();
+    bootPerf("VsCodeExtension ctor: new VsCodeIdeUtils() done");
     this.extensionContext = context;
-    this.windowId = uuidv4();
+    this.windowId = options?.windowId ?? uuidv4();
 
     // Check if model supports next edit to determine if we should use full file diff.
     const getUsingFullFileDiff = async () => {
@@ -210,9 +224,16 @@ export class VsCodeExtension {
     };
 
     const usingFullFileDiff = true;
+    bootPerf(
+      "VsCodeExtension ctor: before SelectionChangeManager.initialize()",
+    );
     const selectionManager = SelectionChangeManager.getInstance();
     selectionManager.initialize(this.ide, usingFullFileDiff);
+    bootPerf("VsCodeExtension ctor: SelectionChangeManager.initialize() done");
 
+    bootPerf(
+      "VsCodeExtension ctor: before selectionManager.registerListener()",
+    );
     selectionManager.registerListener(
       "typing",
       async (e, state) => {
@@ -233,6 +254,7 @@ export class VsCodeExtension {
       },
       HandlerPriority.NORMAL,
     );
+    bootPerf("VsCodeExtension ctor: selectionManager.registerListener() done");
 
     // Dependencies of core
     let resolveVerticalDiffManager: any = undefined;
@@ -245,28 +267,43 @@ export class VsCodeExtension {
     const configHandlerPromise = new Promise<ConfigHandler>((resolve) => {
       resolveConfigHandler = resolve;
     });
-    this.sidebar = new ContinueGUIWebviewViewProvider(
-      this.windowId,
-      this.extensionContext,
-    );
+    if (options?.sidebar) {
+      this.sidebar = options.sidebar;
+      bootPerf("VsCodeExtension ctor: reuse pre-registered sidebar");
+    } else {
+      bootPerf(
+        "VsCodeExtension ctor: before new ContinueGUIWebviewViewProvider()",
+      );
+      this.sidebar = new ContinueGUIWebviewViewProvider(
+        this.windowId,
+        this.extensionContext,
+      );
+      bootPerf(
+        "VsCodeExtension ctor: new ContinueGUIWebviewViewProvider() done",
+      );
 
-    // Sidebar
-    context.subscriptions.push(
-      vscode.window.registerWebviewViewProvider(
-        "continue.continueGUIView",
-        this.sidebar,
-        {
-          webviewOptions: { retainContextWhenHidden: true },
-        },
-      ),
-    );
+      bootPerf("VsCodeExtension ctor: before registerWebviewViewProvider()");
+      context.subscriptions.push(
+        vscode.window.registerWebviewViewProvider(
+          "continue.continueGUIView",
+          this.sidebar,
+          {
+            webviewOptions: { retainContextWhenHidden: true },
+          },
+        ),
+      );
+      bootPerf("VsCodeExtension ctor: registerWebviewViewProvider() done");
+    }
     resolveWebviewProtocol(this.sidebar.webviewProtocol);
 
+    bootPerf("VsCodeExtension ctor: before new InProcessMessenger()");
     const inProcessMessenger = new InProcessMessenger<
       ToCoreProtocol,
       FromCoreProtocol
     >();
+    bootPerf("VsCodeExtension ctor: new InProcessMessenger() done");
 
+    bootPerf("VsCodeExtension ctor: before new VsCodeMessenger()");
     new VsCodeMessenger(
       inProcessMessenger,
       this.sidebar.webviewProtocol,
@@ -277,12 +314,17 @@ export class VsCodeExtension {
       context,
       this,
     );
+    bootPerf("VsCodeExtension ctor: new VsCodeMessenger() done");
 
+    bootPerf("VsCodeExtension ctor: before new Core()");
     this.core = new Core(inProcessMessenger, this.ide);
     this.configHandler = this.core.configHandler;
     resolveConfigHandler?.(this.configHandler);
+    bootPerf("VsCodeExtension ctor: new Core() done");
 
-    void this.configHandler.loadConfig();
+    void this.configHandler.loadConfig().then(() => {
+      bootPerf("configHandler.loadConfig() #1 resolved");
+    });
 
     this.verticalDiffManager = new VerticalDiffManager(
       this.sidebar.webviewProtocol,
@@ -292,7 +334,9 @@ export class VsCodeExtension {
     resolveVerticalDiffManager?.(this.verticalDiffManager);
 
     void this.configHandler.loadConfig().then(async ({ config }) => {
+      bootPerf("configHandler.loadConfig() #2 resolved");
       const shouldUseFullFileDiff = await getUsingFullFileDiff();
+      bootPerf("getUsingFullFileDiff() done");
       this.completionProvider.updateUsingFullFileDiff(shouldUseFullFileDiff);
       selectionManager.updateUsingFullFileDiff(shouldUseFullFileDiff);
 
@@ -628,6 +672,7 @@ export class VsCodeExtension {
         }
       }
     });
+    bootPerf("VsCodeExtension ctor: END");
   }
 
   static continueVirtualDocumentScheme = EXTENSION_NAME;
