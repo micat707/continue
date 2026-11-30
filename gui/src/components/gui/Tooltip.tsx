@@ -36,7 +36,7 @@ export function ToolTip({
 
   const childrenWithTooltipId = cloneElement(children, {
     "data-tooltip-id": tooltipId,
-  });
+  } as Record<string, unknown>);
 
   return (
     <>

@@ -138,6 +138,16 @@
   background: var(--vscode-editor-background, #211d25);
 }
 
+/* Kiro-style lazy messages: the browser skips layout/paint for off-screen
+   message boxes entirely (CSS-level virtualization). `contain-intrinsic-size`
+   keeps the scrollbar height stable while the real subtree is still deferred
+   by IntersectionObserver. Once a box has been rendered, `auto` remembers its
+   real size so scrolling back up never jumps. */
+.kiro-chat-scroll .kiro-lazy-message {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 /* Assistant messages: Kiro renders agent replies as PLAIN text on the editor
    background (no card, no border) — only the user message gets a filled
    block. The 8px left/right gutter is applied HERE (not on the scroll

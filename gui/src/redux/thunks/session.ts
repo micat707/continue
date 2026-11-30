@@ -1,9 +1,14 @@
-import { selectActiveSession, selectSessionById } from "../slices/sessionSlice";
+import {
+  hydrateSession,
+  selectActiveSession,
+  selectSessionById,
+} from "../slices/sessionSlice";
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
 import { BaseSessionMetadata, ChatMessage, Session } from "core";
 import { NEW_SESSION_TITLE } from "core/util/constants";
 import { renderChatMessage } from "core/util/messageContent";
 import { IIdeMessenger } from "../../context/IdeMessenger";
+import { tabPerf } from "../../util/tabPerf";
 import { selectSelectedChatModel } from "../slices/configSlice";
 import { selectSelectedProfile } from "../slices/profilesSlice";
 import {
@@ -52,6 +57,33 @@ export const refreshSessionMetadata = createAsyncThunk<
   return result.content;
 });
 
+/**
+ * Kiro-style "all sessions resident in memory": warm every session's history
+ * into its own slot in the background so a tab switch is a pure state change
+ * with zero `history/load` IPC. Runs sequentially to avoid flooding the host
+ * with parallel disk reads; already-loaded sessions are skipped.
+ */
+export const preloadSessions = createAsyncThunk<void, string[], ThunkApiType>(
+  "session/preload",
+  async (sessionIds, { dispatch, getState, extra }) => {
+    for (const sessionId of sessionIds) {
+      const cached = selectSessionById(getState(), sessionId);
+      if (
+        cached.history.length > 0 ||
+        (cached.id === sessionId && cached.title !== NEW_SESSION_TITLE)
+      ) {
+        continue;
+      }
+      try {
+        const session = await getSession(extra.ideMessenger, sessionId);
+        dispatch(hydrateSession(session));
+      } catch {
+        // A missing/corrupt session must not block preloading the rest.
+      }
+    }
+  },
+);
+
 export const deleteSession = createAsyncThunk<void, string, ThunkApiType>(
   "session/delete",
   async (id, { getState, dispatch, extra }) => {
@@ -90,12 +122,14 @@ export const loadSession = createAsyncThunk<
   {
     sessionId: string;
     saveCurrentSession: boolean;
+    /** Fill only the target slot; do NOT change the active session. */
+    hydrateOnly?: boolean;
   },
   ThunkApiType
 >(
   "session/load",
   async (
-    { sessionId, saveCurrentSession: save },
+    { sessionId, saveCurrentSession: save, hydrateOnly },
     { extra, dispatch, getState },
   ) => {
     if (save) {
@@ -111,25 +145,34 @@ export const loadSession = createAsyncThunk<
     // Prefer the in-memory session if it has live/unsaved streamed content.
     // The single global `state.session` used to lose a background chat's
     // stream on tab switch because loadSession always re-read from disk.
+    //
+    // For `hydrateOnly` the active-session check must be skipped: the tab click
+    // already made this session active by the time this thunk runs, so counting
+    // "active" as cached would stop a never-opened tab from loading at all.
     const cached = selectSessionById(getState(), sessionId);
-    if (
+    const hasCachedData =
       cached.history.length > 0 ||
-      (cached.id === sessionId && cached.title !== NEW_SESSION_TITLE) ||
-      selectActiveSession(getState()).id === sessionId
-    ) {
-      dispatch(
-        newSession({
-          sessionId: cached.id || sessionId,
-          title: cached.title,
-          history: cached.history as any,
-          mode: cached.mode,
-        } as Session),
-      );
+      (cached.id === sessionId && cached.title !== NEW_SESSION_TITLE);
+    const alreadyActive = selectActiveSession(getState()).id === sessionId;
+    if (hasCachedData || (!hydrateOnly && alreadyActive)) {
+      if (!hydrateOnly) {
+        dispatch(
+          newSession({
+            sessionId: cached.id || sessionId,
+            title: cached.title,
+            history: cached.history as any,
+            mode: cached.mode,
+          } as Session),
+        );
+      }
       return;
     }
 
     const session = await getSession(extra.ideMessenger, sessionId);
-    dispatch(newSession(session));
+    tabPerf(
+      `loadSession: history/load IPC returned (${session.history.length} msgs)`,
+    );
+    dispatch(hydrateOnly ? hydrateSession(session) : newSession(session));
 
     // Restore selected chat model from session, if present
     if (session.chatModelTitle) {

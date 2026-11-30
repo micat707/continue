@@ -10,6 +10,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,9 +26,11 @@ import ContinueInputBox from "../../components/mainInput/ContinueInputBox";
 import { TurnNavigator, type TurnItem } from "./TurnNavigator";
 import { useOnboardingCard } from "../../components/OnboardingCard";
 import StepContainer from "../../components/StepContainer";
+import LazyMessageItem from "./LazyMessageItem";
 import { MessageFooter } from "./MessageFooter";
 import { TabBar } from "../../components/TabBar/TabBar";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
+import { tabPerf, tabPerfEnd } from "../../util/tabPerf";
 import { useWebviewListener } from "../../hooks/useWebviewListener";
 import {
   appendExecuteProgress,
@@ -151,6 +154,7 @@ function fallbackRender({ error, resetErrorBoundary }: any) {
 }
 
 export function Chat() {
+  tabPerf("Chat: render start");
   const dispatch = useAppDispatch();
   const ideMessenger = useContext(IdeMessengerContext);
   const reduxStore = useStore<RootState>();
@@ -179,6 +183,7 @@ export function Chat() {
   // RULE for this layout: never re-pin the list to the bottom when the
   // composer resizes — that would reintroduce the same movement.
   const history = useAppSelector((state) => selectActiveSession(state).history);
+  tabPerf(`Chat: history selector (${history.length} msgs)`);
   const showChatScrollbar = useAppSelector(
     (state) => state.config.config.ui?.showChatScrollbar,
   );
@@ -270,6 +275,15 @@ export function Chat() {
   }, []);
 
   useAutoScroll(stepsDivRef, history, isStreaming);
+
+  // Mark the moment React commits this session's tree to the DOM.
+  useLayoutEffect(() => {
+    if (history.length > 0) {
+      tabPerfEnd(`Chat: commit (${history.length} msgs)`);
+    }
+    // Only meaningful on a session switch (history array identity changes).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history]);
 
   // User-message images render as thumbnails; click to view the full image.
   useImageZoom(stepsDivRef, ".kiro-user-bubble");
@@ -679,18 +693,19 @@ export function Chat() {
         {history
           .filter((item) => item.message.role !== "system")
           .map((item, index: number) => (
-            <div
+            <LazyMessageItem
               key={item.message.id}
               id={`msg-${item.message.id}`}
-              style={{
-                minHeight: index === history.length - 1 ? "200px" : 0,
-              }}
+              // The newest message is the streaming target and the scroll
+              // anchor — always mount it, plus any message while streaming.
+              alwaysRender={index === history.length - 1 || isSessionBusy}
+              minHeight={index === history.length - 1 ? "200px" : undefined}
             >
               <ErrorBoundary FallbackComponent={fallbackRender}>
                 {renderChatHistoryItem(item, index)}
               </ErrorBoundary>
               {index === history.length - 1 && <InlineErrorMessage />}
-            </div>
+            </LazyMessageItem>
           ))}
         {!isSessionBusy && (
           <SessionChangesSummary

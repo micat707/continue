@@ -481,7 +481,14 @@ const StyledMarkdownPreview = memo(function StyledMarkdownPreview(
         fixDoubleDollarNewLineLatex(patchNestedMarkdown(props.source ?? "")),
       ),
     );
-  }, [props.source, allSymbols]);
+    // `allSymbols` used to be a dependency here ("trigger markdown rerender on
+    // symbols change"). That forced a FULL unified re-parse + synchronous
+    // rehype-highlight of every message whenever a session's symbols changed —
+    // including every tab switch. It isn't needed: the `code` renderer already
+    // reads the current `pastFileInfoRef`, which is a useUpdatingRef, so inline
+    // symbol/file links always resolve against fresh data on the next render.
+    // Streaming also keeps changing `props.source`, refreshing links anyway.
+  }, [props.source]);
 
   const uiConfig = useAppSelector(selectUIConfig);
   const codeWrapState = uiConfig?.codeWrap ? "pre-wrap" : "pre";

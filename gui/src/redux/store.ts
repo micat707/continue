@@ -151,6 +151,14 @@ const persistConfig = {
   transforms: [...saveSubsetFilters, sessionAborterTransform as any],
   stateReconciler: autoMergeLevel2,
   migrate: createMigrate(migrations, { debug: false }),
+  // redux-persist defaults throttle to 0: after EVERY dispatch it synchronously
+  // JSON.stringifies all persisted state (here: every session's full history)
+  // and calls localStorage.setItem in the same tick. A tab switch dispatches
+  // 4-5 actions in a row (setActiveTab / activateSession / handleSessionChange /
+  // saveCurrentSession / hydrateSession), so that full serialization used to
+  // run 4-5 times inside the click — the UI froze for seconds on long chats.
+  // Throttling coalesces the burst into a single write within 1s.
+  throttle: 1000,
 };
 
 const persistedReducer = persistReducer<ReturnType<typeof rootReducer>>(
@@ -179,6 +187,13 @@ export function setupStore(options: { ideMessenger?: IIdeMessenger }) {
     middleware: (getDefaultMiddleware) =>
       getDefaultMiddleware({
         serializableCheck: false,
+        // Dev-only RTK middleware deep-walks the ENTIRE state on every dispatch.
+        // With all sessions' full history resident (Kiro-style preload), that is
+        // tens of thousands of nodes — each dispatch paid ~50ms in
+        // ImmutableStateInvariantMiddleware (see [tabPerf] logs). It is a
+        // development guard only; disabling it is the single biggest tab-switch
+        // win and matches how the production build behaves anyway.
+        immutableCheck: false,
         thunk: {
           extraArgument: {
             ideMessenger,

@@ -25,7 +25,11 @@ import { setTTSActive } from "../redux/slices/uiSlice";
 import { modelSupportsReasoning } from "core/llm/autodetect";
 import { cancelStream } from "../redux/thunks/cancelStream";
 import { handleApplyStateUpdate } from "../redux/thunks/handleApplyStateUpdate";
-import { loadSession, refreshSessionMetadata } from "../redux/thunks/session";
+import {
+  loadSession,
+  preloadSessions,
+  refreshSessionMetadata,
+} from "../redux/thunks/session";
 import { updateFileSymbolsFromHistory } from "../redux/thunks/updateFileSymbols";
 import {
   setDocumentStylesFromLocalStorage,
@@ -163,6 +167,20 @@ function ParallelListeners() {
       void dispatch(updateFileSymbolsFromHistory());
     }
   }, [sessionId]);
+
+  // Kiro-style "all sessions resident in memory": once the session list is
+  // known, warm every session's history in the background. After this, a tab
+  // switch is a pure state change — no `history/load` IPC on the click path.
+  const allSessionMetadata = useAppSelector(
+    (state) => state.session.allSessionMetadata,
+  );
+  const hasPreloaded = useRef(false);
+  useEffect(() => {
+    if (hasPreloaded.current || allSessionMetadata.length === 0) return;
+    hasPreloaded.current = true;
+    const ids = Array.from(new Set(allSessionMetadata.map((m) => m.sessionId)));
+    void dispatch(preloadSessions(ids));
+  }, [allSessionMetadata, dispatch]);
 
   // ON LOAD
   useEffect(() => {

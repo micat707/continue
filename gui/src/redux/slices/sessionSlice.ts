@@ -2,6 +2,7 @@ import {
   ActionReducerMapBuilder,
   AsyncThunk,
   PayloadAction,
+  createAction,
   createSelector,
   createSlice,
 } from "@reduxjs/toolkit";
@@ -1222,6 +1223,26 @@ export function inSession<T extends { type: string }>(
   return { ...action, meta: { ...((action as any).meta ?? {}), sessionId } };
 }
 
+/**
+ * Synchronously make a session active WITHOUT touching its data.
+ *
+ * This is the Kiro-style tab switch: the click handler dispatches this and
+ * `setActiveTab` in the same tick, so the highlight and the chat body change
+ * immediately. Data loading (`loadSession`) is then fired in the background;
+ * it only ever lands in the target session's own slot, so even if the user
+ * clicks another tab before it resolves the loaded history cannot hijack the
+ * session that is on screen.
+ */
+export const activateSession = createAction<string>("session/activateSession");
+
+/**
+ * Fill a session's data slot from disk WITHOUT switching the active session.
+ * Used by the fire-and-forget `loadSession` on tab clicks: if the user has
+ * already clicked another tab by the time the IPC resolves, the loaded
+ * history lands in its own slot and cannot hijack what is on screen.
+ */
+export const hydrateSession = createAction<Session>("session/hydrateSession");
+
 /** The currently rendered session. All UI that used to read `state.session`
  *  now reads through this selector (or `selectSessionById`). */
 export const selectActiveSession = (state: RootState): SessionData => {
@@ -1341,6 +1362,39 @@ export const sessionReducer = (
   state: SessionState = INITIAL_SESSION_STATE,
   action: any,
 ): SessionState => {
+  // Pure active-session switch for tab clicks. Zero IO, zero data mutation:
+  // the target's own history/isStreaming/streamAborters stay exactly as they
+  // were (including a background stream that is still running). If the tab
+  // was never opened before, seed an empty slot — `loadSession` will fill it
+  // from disk in the background without ever overriding a newer active tab.
+  if (action.type === activateSession.type) {
+    const id = action.payload as string;
+    return {
+      ...state,
+      sessions: state.sessions[id]
+        ? state.sessions
+        : { ...state.sessions, [id]: createSessionData(id) },
+      activeSessionId: id,
+    };
+  }
+
+  // Background hydration: write the loaded session into its OWN slot, leaving
+  // activeSessionId untouched. A late disk response from a tab the user has
+  // already navigated away from must never re-activate that tab.
+  if (action.type === hydrateSession.type) {
+    const session = action.payload as Session;
+    const id = session.sessionId;
+    const target = state.sessions[id] ?? createSessionData(id);
+    const nextData = innerReducer(
+      target,
+      sessionSlice.actions.newSession(session),
+    );
+    return {
+      ...state,
+      sessions: { ...state.sessions, [id]: nextData },
+    };
+  }
+
   // `newSession` switches the active session. Let the inner reducer build the
   // new SessionData, then register it as active.
   if (action.type === sessionSlice.actions.newSession.type) {
@@ -1351,7 +1405,7 @@ export const sessionReducer = (
       // Deriving from the current session would overwrite the target's
       // isStreaming / streamAborters / applyStates with the leaving chat's
       // leftovers (killing its background stream and leaking approval cards).
-      return { ...state, activeSessionId: payloadId };
+      return { ...state, activeSessionId: payloadId! };
     }
     const current =
       state.sessions[state.activeSessionId] ?? createSessionData();

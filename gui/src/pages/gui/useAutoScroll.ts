@@ -43,7 +43,7 @@ const getComposerOverlap = (elem: HTMLElement): number => {
 };
 
 export const useAutoScroll = (
-  ref: React.RefObject<HTMLDivElement>,
+  ref: React.RefObject<HTMLDivElement | null>,
   history: ChatHistoryItemWithMessageId[],
   isStreaming?: boolean,
 ) => {

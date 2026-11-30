@@ -1,11 +1,26 @@
-import react from "@vitejs/plugin-react-swc";
+import react from "@vitejs/plugin-react";
+import ReactCompiler from "babel-plugin-react-compiler";
 import { resolve } from "path";
 import tailwindcss from "tailwindcss";
 import { defineConfig } from "vitest/config";
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react({
+      // Full `all` mode crashes at startup with "Invalid hook call" under
+      // Vite dev + React Compiler: `react/compiler-runtime` reads a different
+      // ReactSharedInternals object than react-dom sets H on. Confirmed on
+      // BOTH build chains (Vite 6/plugin-react 4 and Vite 7/plugin-react 5,
+      // React 19.3.1 and 19.2.4). Kiro ships a production bundle (single
+      // Rollup chunk) so it never hits this dev-mode prebuild split.
+      // Annotation mode keeps the compiler available without breaking startup.
+      babel: {
+        plugins: [[ReactCompiler, { compilationMode: "annotation" }]],
+      },
+    }),
+    tailwindcss(),
+  ],
   build: {
     sourcemap: true,
 

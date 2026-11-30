@@ -1,7 +1,11 @@
-import { selectActiveSession } from "../../redux/slices/sessionSlice";
+import {
+  activateSession,
+  selectActiveSession,
+} from "../../redux/slices/sessionSlice";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { NewSessionButton } from "./NewSessionButton.js";
 import React, {
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -13,6 +17,7 @@ import styled from "styled-components";
 import { Session } from "core";
 import { renderChatMessage } from "core/util/messageContent";
 import { defaultBorderRadius } from "..";
+import { tabPerf, tabPerfStart } from "../../util/tabPerf";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
 import { newSession } from "../../redux/slices/sessionSlice";
 import {
@@ -294,21 +299,51 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
     }
   }, [tabs.map((t) => t.id).join(",")]);
 
-  const handleTabClick = async (id: string) => {
+  const handleTabClick = (id: string) => {
     const targetTab = tabs.find((tab) => tab.id === id);
     if (!targetTab) return;
 
+    // Kiro-style switch: activate + highlight in the SAME tick (zero IO).
+    // Capture the leaving session BEFORE activation so its snapshot is saved
+    // explicitly — `saveCurrentSession` would otherwise see the new session.
+    const leavingSessionId = currentSessionId;
+
+    if (targetTab.sessionId) tabPerfStart(targetTab.sessionId);
+
+    // Tab highlight is urgent (instant click feedback). The session switch
+    // triggers the heavy Chat re-render, so put it in a transition — React
+    // schedules it off the discrete-event sync lane, removing the ~115ms
+    // flushSyncCallbacks stall seen in the tabPerf log / trace.
+    dispatch(setActiveTab(id));
     if (targetTab.sessionId) {
-      // Switch to existing session
-      await dispatch(
+      const targetSessionId = targetTab.sessionId;
+      startTransition(() => {
+        dispatch(activateSession(targetSessionId));
+      });
+      tabPerf("dispatch: setActiveTab + activateSession(in transition)");
+
+      if (hasHistory && leavingSessionId !== targetTab.sessionId) {
+        void dispatch(
+          saveCurrentSession({
+            openNewSession: false,
+            generateTitle: true,
+            sessionId: leavingSessionId,
+          }),
+        );
+      }
+
+      // Fire-and-forget: hydrate only the target slot. A slow disk read can
+      // never delay the click, and cannot hijack the UI if the user switches
+      // tabs again before it resolves.
+      void dispatch(
         loadSession({
           sessionId: targetTab.sessionId,
-          saveCurrentSession: hasHistory,
+          saveCurrentSession: false,
+          hydrateOnly: true,
         }),
       );
+      tabPerf("dispatch: loadSession (fire-forget)");
     }
-
-    dispatch(setActiveTab(id));
   };
 
   const handleTabClose = async (id: string) => {
@@ -345,7 +380,7 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
     setMenu({ x: e.clientX, y: e.clientY, tabId });
   };
 
-  const closeOtherTabs = async (id: string) => {
+  const closeOtherTabs = (id: string) => {
     const target = tabs.find((t) => t.id === id);
     if (!target) return;
     const wasActive = tabs.some((t) => t.isActive && t.id === id);
@@ -355,10 +390,23 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
       ),
     );
     if (!wasActive && target.sessionId) {
-      await dispatch(
+      // Same zero-IO switch as a normal tab click.
+      const leavingSessionId = currentSessionId;
+      dispatch(activateSession(target.sessionId));
+      if (hasHistory && leavingSessionId !== target.sessionId) {
+        void dispatch(
+          saveCurrentSession({
+            openNewSession: false,
+            generateTitle: true,
+            sessionId: leavingSessionId,
+          }),
+        );
+      }
+      void dispatch(
         loadSession({
           sessionId: target.sessionId,
-          saveCurrentSession: hasHistory,
+          saveCurrentSession: false,
+          hydrateOnly: true,
         }),
       );
     }
