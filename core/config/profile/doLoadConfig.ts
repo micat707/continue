@@ -32,7 +32,6 @@ import { TTS } from "../../util/tts";
 import { getWorkspaceContinueRuleDotFiles } from "../getWorkspaceContinueRuleDotFiles";
 import { loadContinueConfigFromJson } from "../load";
 import { CodebaseRulesCache } from "../markdown/loadCodebaseRules";
-import { loadMarkdownRules } from "../markdown/loadMarkdownRules";
 import { loadSteeringRules } from "../markdown/loadSteeringRules";
 import { migrateJsonSharedConfig } from "../migrateSharedConfig";
 import { rectifySelectedModelsFromGlobalContext } from "../selectedModels";
@@ -48,13 +47,10 @@ async function loadRules(ide: IDE) {
   rules.unshift(...yamlRules);
   errors.push(...continueRulesErrors);
 
-  // Add rules from markdown files in .continue/rules
-  const { rules: markdownRules, errors: markdownRulesErrors } =
-    await loadMarkdownRules(ide);
-  rules.unshift(...markdownRules);
-  errors.push(...markdownRulesErrors);
+  // .continue/rules and .continue/prompts are disabled: steering rules in
+  // .king/steering are now the single file-based rules source.
 
-  // Add steering rules from .micat/steering (MicatCode, mirrors Kiro steering)
+  // Add steering rules from .king/steering (MicatCode, mirrors Kiro steering)
   const { rules: steeringRules, errors: steeringErrors } =
     await loadSteeringRules(ide);
   rules.unshift(...steeringRules);

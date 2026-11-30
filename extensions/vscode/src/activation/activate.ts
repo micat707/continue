@@ -52,9 +52,6 @@ export async function activateExtension(context: vscode.ExtensionContext) {
   );
   bootPerf("activateExtension: GUI provider registered early");
 
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  bootPerf("activateExtension: yielded for webview resolve");
-
   const { VsCodeExtension } = await import("../extension/VsCodeExtension");
   bootPerf("activateExtension: heavy VsCodeExtension import done");
 

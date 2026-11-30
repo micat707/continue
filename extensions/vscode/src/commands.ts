@@ -35,6 +35,7 @@ import {
 } from "./autocomplete/statusBar";
 import { ContinueConsoleWebviewViewProvider } from "./ContinueConsoleWebviewViewProvider";
 import { ContinueGUIWebviewViewProvider } from "./ContinueGUIWebviewViewProvider";
+import { fullScreenGuiBridge } from "./fullScreenGuiBridge";
 import { processDiff } from "./diff/processDiff";
 import { VerticalDiffManager } from "./diff/vertical/manager";
 import EditDecorationManager from "./quickEdit/EditDecorationManager";
@@ -50,25 +51,7 @@ import { openEditorAndRevealRange } from "./util/vscode";
 import { VsCodeIde } from "./VsCodeIde";
 import { toggleGUI } from "./chatToggle.js";
 
-import { createDeepAgent } from "deepagents";
-import { HumanMessage } from "@langchain/core/messages";
-import { ContinueLLMAdapter } from "./deepagents/ContinueLLMAdapter";
-import { DeepAgentChatPanel } from "./deepagents/DeepAgentChatPanel";
-import { wrapWithDeepAgent } from "./deepagents/DeepAgentLLM";
-import { buildDeepAgentToolViewsLite } from "./deepagents/toolView";
 import { isMcpTool } from "core/tools/registry";
-import { ConfigHandler } from "core/config/ConfigHandler";
-import { setArtifactPusher } from "./deepagents/artifactBridge";
-import {
-  setArtifactStoreRoot,
-  startArtifactWatcher,
-  onArtifactsChanged,
-} from "./deepagents/artifactStore";
-import {
-  createWorkspaceBackend,
-  describeRoots,
-  pickRootOverride,
-} from "./deepagents/workspaceBackend";
 
 // DeepAgent "engine mode" state: when ON, Continue's main chat is driven by the
 // DeepAgent loop (using the selected model as its engine). Selector unchanged.
@@ -78,6 +61,47 @@ let deepAgentEnabled = false;
  * `vscode.workspace.workspaceFolders` (every folder in Explorer) automatically.
  */
 let deepAgentRoot: string | undefined;
+
+// Lightweight copy of workspaceBackend.describeRoots. Kept here so the status
+// bar can render without importing the deepagents/langchain backend at startup.
+function describeRoots(override?: string): string {
+  const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => ({
+    name: f.name,
+    path: f.uri.fsPath,
+  }));
+  let effectiveRoots = folders;
+  if (override) {
+    const trimmed = override
+      .trim()
+      .replace(/[\\/]+$/, "")
+      .toLowerCase();
+    if (
+      trimmed &&
+      !folders.some(
+        (f) => f.path.replace(/[\\/]+$/, "").toLowerCase() === trimmed,
+      )
+    ) {
+      const parts = override.trim().split(/[\\/]/).filter(Boolean);
+      effectiveRoots = [
+        {
+          name: parts[parts.length - 1] || override.trim(),
+          path: override.trim(),
+        },
+      ];
+    }
+  }
+  if (effectiveRoots.length === 0) {
+    effectiveRoots = [{ name: "cwd", path: process.cwd() }];
+  }
+  const isOverride =
+    effectiveRoots.length === 1 &&
+    !folders.some((f) => f.path === effectiveRoots[0].path);
+  if (isOverride) return effectiveRoots[0].path + " (override)";
+  if (folders.length) {
+    return effectiveRoots.map((r) => r.name).join(", ") + " (workspace)";
+  }
+  return effectiveRoots[0].path + " (cwd — no workspace open)";
+}
 
 // Used to feed the latest MCP server config into the DeepAgent tool catalogue.
 // Set once in registerCommands; MCP tools then run inside the DeepAgent loop.
@@ -127,12 +151,13 @@ async function setDeepAgentSetting(key: string, value: boolean | string) {
 }
 
 /** Wrap (or unwrap) the selected chat model with DeepAgentLLM per the flag. */
-function applyDeepAgentWrap(config: any) {
+async function applyDeepAgentWrap(config: any) {
   const chat = config?.selectedModelByRole?.chat;
   const arr: any[] | undefined = config?.modelsByRole?.chat;
 
   if (deepAgentEnabled && chat) {
     if (!(chat as any).__deepAgent) {
+      const { wrapWithDeepAgent } = await import("./deepagents/DeepAgentLLM");
       const wrapped = wrapWithDeepAgent(
         chat,
         deepAgentRoot,
@@ -172,28 +197,11 @@ function applyDeepAgentWrap(config: any) {
   updateDeepAgentStatusBar();
 }
 
-export let fullScreenPanel: vscode.WebviewPanel | undefined;
-
-/**
- * Set inside getCommandsMap (which has the sidebar/extensionContext closure) so
- * other modules (e.g. VsCodeMessenger) can open the full-screen GUI at a route.
- */
-export let openFullScreenGUIImpl:
-  | ((page?: string) => Promise<void>)
-  | undefined;
-
-export function getFullScreenTab() {
-  const tabs = vscode.window.tabGroups.all.flatMap((tabGroup) => tabGroup.tabs);
-  return tabs.find((tab) =>
-    (tab.input as any)?.viewType?.endsWith("continue.continueGUIView"),
-  );
-}
-
 function focusGUI() {
-  const fullScreenTab = getFullScreenTab();
+  const fullScreenTab = fullScreenGuiBridge.getFullScreenTab();
   if (fullScreenTab) {
     // focus fullscreen
-    fullScreenPanel?.reveal();
+    fullScreenGuiBridge.fullScreenPanel?.reveal();
   } else {
     // focus sidebar
     vscode.commands.executeCommand("continue.continueGUIView.focus");
@@ -202,10 +210,10 @@ function focusGUI() {
 }
 
 function hideGUI() {
-  const fullScreenTab = getFullScreenTab();
+  const fullScreenTab = fullScreenGuiBridge.getFullScreenTab();
   if (fullScreenTab) {
     // focus fullscreen
-    fullScreenPanel?.dispose();
+    fullScreenGuiBridge.fullScreenPanel?.dispose();
   } else {
     // focus sidebar
     vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar");
@@ -259,21 +267,24 @@ const getCommandsMap: (
   core,
   editDecorationManager,
 ) => {
-  // Kiro-aligned artifacts: register the GUI pusher so the create_artifact tool
-  // (running inside the wrapped-model singleton) can stream artifacts to the
-  // sidebar webview for the artifact panel + inline previews.
-  setArtifactPusher((payload) => {
-    void sidebar.webviewProtocol.send("artifactPush", payload);
-  });
-  // Kiro-aligned artifact store: disk-backed manifest under globalStorage.
-  setArtifactStoreRoot(extensionContext.globalStorageUri.fsPath);
-  startArtifactWatcher(extensionContext.subscriptions);
-  onArtifactsChanged((sessionId, artifacts) => {
-    void sidebar.webviewProtocol.send("artifactPushBulk", {
-      sessionId,
-      artifacts,
+  // Artifact bridge/store are not needed for startup: load them in background.
+  void import("./deepagents/artifactBridge").then(({ setArtifactPusher }) => {
+    setArtifactPusher((payload) => {
+      void sidebar.webviewProtocol.send("artifactPush", payload);
     });
   });
+  void import("./deepagents/artifactStore").then(
+    ({ setArtifactStoreRoot, startArtifactWatcher, onArtifactsChanged }) => {
+      setArtifactStoreRoot(extensionContext.globalStorageUri.fsPath);
+      startArtifactWatcher(extensionContext.subscriptions);
+      onArtifactsChanged((sessionId, artifacts) => {
+        void sidebar.webviewProtocol.send("artifactPushBulk", {
+          sessionId,
+          artifacts,
+        });
+      });
+    },
+  );
 
   // MCP tools for DeepAgent: expose the config source to the wrapped model so
   // MCP servers become part of the DeepAgent tool catalogue.
@@ -282,15 +293,19 @@ const getCommandsMap: (
   // Single source of truth for tool definitions: DeepAgent. The GUI's tool
   // list is a view generated from those definitions; Continue-defined MCP
   // tools are preserved (their config lives in Continue).
-  ConfigHandler.toolViewPatcher = (tools: any[]) => {
-    try {
-      const mcpTools = (tools ?? []).filter(isMcpTool);
-      return [...mcpTools, ...buildDeepAgentToolViewsLite("ide")] as any[];
-    } catch (e) {
-      console.warn("[DeepAgent] failed to build tool views", e);
-      return tools;
-    }
-  };
+  void import("./deepagents/toolView").then(
+    ({ buildDeepAgentToolViewsLite }) => {
+      ConfigHandler.toolViewPatcher = (tools: any[]) => {
+        try {
+          const mcpTools = (tools ?? []).filter(isMcpTool);
+          return [...mcpTools, ...buildDeepAgentToolViewsLite("ide")] as any[];
+        } catch (e) {
+          console.warn("[DeepAgent] failed to build tool views", e);
+          return tools;
+        }
+      };
+    },
+  );
 
   // DeepAgent engine mode: wrap the selected chat model on every (re)load so the
   // main chat is driven by DeepAgent while the model selector stays unchanged.
@@ -309,7 +324,9 @@ const getCommandsMap: (
       updateDeepAgentStatusBar(),
     ),
   );
-  configHandler.onConfigUpdate((result) => applyDeepAgentWrap(result.config));
+  configHandler.onConfigUpdate((result) => {
+    void applyDeepAgentWrap(result.config);
+  });
   configHandler
     .loadConfig()
     .then((r) => applyDeepAgentWrap(r?.config))
@@ -328,18 +345,18 @@ const getCommandsMap: (
     focusGUI();
 
     // Check if full screen is already open by checking open tabs
-    const fullScreenTab = getFullScreenTab();
+    const fullScreenTab = fullScreenGuiBridge.getFullScreenTab();
 
-    if (fullScreenTab && fullScreenPanel) {
+    if (fullScreenTab && fullScreenGuiBridge.fullScreenPanel) {
       // Full screen already open — just navigate it (targeted post bypasses
       // the shared protocol router) and reveal. No reload → instant.
       if (page) {
-        fullScreenPanel.webview.postMessage({
+        fullScreenGuiBridge.fullScreenPanel.webview.postMessage({
           type: "deepAgent/navigate",
           page,
         });
       }
-      fullScreenPanel.reveal();
+      fullScreenGuiBridge.fullScreenPanel.reveal();
       return;
     }
 
@@ -354,7 +371,7 @@ const getCommandsMap: (
         enableScripts: true,
       },
     );
-    fullScreenPanel = panel;
+    fullScreenGuiBridge.fullScreenPanel = panel;
 
     // Add content to the panel
     panel.webview.html = sidebar.getSidebarContent(
@@ -368,7 +385,7 @@ const getCommandsMap: (
     // When panel closes, reset the webview and allow re-creation next time.
     panel.onDidDispose(
       () => {
-        fullScreenPanel = undefined;
+        fullScreenGuiBridge.fullScreenPanel = undefined;
         sidebar.resetWebviewProtocolWebview();
         vscode.commands.executeCommand("continue.focusContinueInput");
       },
@@ -408,7 +425,7 @@ const getCommandsMap: (
       extensionContext.subscriptions,
     );
   };
-  openFullScreenGUIImpl = openFullScreenGUI;
+  fullScreenGuiBridge.openFullScreenGUIImpl = openFullScreenGUI;
 
   /**
    * Streams an inline edit to the vertical diff manager.
@@ -683,8 +700,9 @@ const getCommandsMap: (
     "continue.newSessionFullScreen": () => {
       // "+" button on the FULL-SCREEN panel's own title bar: route the new
       // session into the full-screen webview instead of the sidebar.
-      if (fullScreenPanel) {
-        sidebar.webviewProtocol.webview = fullScreenPanel.webview;
+      if (fullScreenGuiBridge.fullScreenPanel) {
+        sidebar.webviewProtocol.webview =
+          fullScreenGuiBridge.fullScreenPanel.webview;
         sidebar.webviewProtocol?.request("newSession", undefined);
       } else {
         vscode.commands.executeCommand("continue.newSession");
@@ -1089,6 +1107,17 @@ const getCommandsMap: (
         vscode.window.showErrorMessage("Continue: no chat model selected");
         return;
       }
+      const [
+        { ContinueLLMAdapter },
+        { createDeepAgent },
+        { createWorkspaceBackend },
+        { HumanMessage },
+      ] = await Promise.all([
+        import("./deepagents/ContinueLLMAdapter"),
+        import("deepagents"),
+        import("./deepagents/workspaceBackend"),
+        import("@langchain/core/messages"),
+      ]);
       const adapter = new ContinueLLMAdapter({ llm });
 
       const agent = createDeepAgent({
@@ -1102,7 +1131,7 @@ const getCommandsMap: (
       out.appendLine("Running deep agent...");
       out.appendLine("workspace=" + describeRoots(deepAgentRoot));
       try {
-        const result = await agent.invoke({
+        const result = await (agent as any).invoke({
           messages: [
             new HumanMessage(
               "Use the filesystem tools to list the files at the workspace root " +
@@ -1131,6 +1160,9 @@ const getCommandsMap: (
       }
       // No picker: file tools follow the VS Code workspace folders (including
       // any added with "Add Folder to Workspace…").
+      const { DeepAgentChatPanel } = await import(
+        "./deepagents/DeepAgentChatPanel"
+      );
       DeepAgentChatPanel.createOrShow(llm, deepAgentRoot);
     },
 
@@ -1147,6 +1179,9 @@ const getCommandsMap: (
     },
 
     "continue.setDeepAgentRoot": async () => {
+      const { pickRootOverride } = await import(
+        "./deepagents/workspaceBackend"
+      );
       const picked = await pickRootOverride(deepAgentRoot);
       if (!picked) return;
       deepAgentRoot = picked.override;

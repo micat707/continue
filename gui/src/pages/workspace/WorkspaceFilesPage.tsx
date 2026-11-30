@@ -107,7 +107,9 @@ export default function WorkspaceFilesPage({
             setError("No workspace folder is open.");
             return;
           }
-          dir = `${dirs[0]}/${BRAND_WORKSPACE_DIR}/${featureKey}`;
+          const workspaceDirName =
+            featureKey === "steering" ? ".king" : BRAND_WORKSPACE_DIR;
+          dir = `${dirs[0]}/${workspaceDirName}/${featureKey}`;
         }
         setDirUri(dir);
         setSelected(null);

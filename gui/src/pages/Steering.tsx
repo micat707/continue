@@ -25,7 +25,7 @@ export default function Steering() {
     <WorkspaceFilesPage
       featureKey="steering"
       title="Steering"
-      description="Project guidance files that steer the agent. Workspace scope: <repo>/.micat/steering/ (takes precedence). Global scope: ~/.micat/steering/ (applies to all workspaces). Frontmatter decides when each file is loaded."
+      description="Project guidance files that steer the agent. Workspace scope: <repo>/.king/steering/ (takes precedence). Global scope: ~/.king/steering/ (applies to all workspaces). Frontmatter decides when each file is loaded."
       enableGlobalScope
       template={`${FRONTMATTER_HINT}# Steering\n\nDescribe the conventions, tech stack, and constraints this project follows.\n`}
       templates={[

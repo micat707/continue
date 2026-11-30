@@ -138,14 +138,11 @@
   background: var(--vscode-editor-background, #211d25);
 }
 
-/* Kiro-style lazy messages: the browser skips layout/paint for off-screen
-   message boxes entirely (CSS-level virtualization). `contain-intrinsic-size`
-   keeps the scrollbar height stable while the real subtree is still deferred
-   by IntersectionObserver. Once a box has been rendered, `auto` remembers its
-   real size so scrolling back up never jumps. */
+/* Messages mount synchronously, matching Kiro's SessionView. Keep the class
+   as a stable hook, but do not apply content-visibility here: the placeholder
+   → real height transition made tab switches visibly move upward. */
 .kiro-chat-scroll .kiro-lazy-message {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 160px;
+  min-width: 0;
 }
 
 /* Assistant messages: Kiro renders agent replies as PLAIN text on the editor
@@ -2459,4 +2456,118 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   background-color: var(--background);
   padding: 1rem; /* p-4 */
   font-size: 14px; /* text-sm */
+}
+
+/* Kiro steering/rules collapsible, mirroring kiro-ui-agent-chat's
+   .collapsible-container styles from kiro_ref/steering_dom.html. */
+.kiro-collapsible-container {
+  display: flex;
+  flex-direction: column;
+  background-color: inherit;
+}
+.kiro-collapsible-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: inherit;
+  color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.7));
+  font-size: calc(var(--vscode-font-size, 13px) - 2px);
+  cursor: pointer;
+}
+.kiro-collapsible-toggle:hover {
+  color: var(--vscode-foreground, #ffffff);
+}
+.kiro-collapsible-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transition: transform 0.2s ease-in;
+}
+.kiro-collapsible-container[data-open="true"] .kiro-collapsible-chevron {
+  transform: rotate(90deg);
+}
+.kiro-collapsible-content-wrapper {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.2s ease-in,
+    opacity 0.2s ease-in;
+}
+.kiro-collapsible-content-wrapper[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kiro-collapsible-content-wrapper,
+  .kiro-collapsible-chevron {
+    transition: none;
+  }
+}
+.kiro-collapsible-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 0 0 8px;
+  overflow: hidden;
+  background-color: inherit;
+}
+
+.kiro-steering-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-surface-border, rgba(255, 255, 255, 0.15));
+  border-radius: 6px;
+  background-color: var(
+    --vscode-agentOutcome-headerBackground,
+    rgba(255, 255, 255, 0.035)
+  );
+}
+.kiro-steering-accepted-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--vscode-agentAcceptedIcon-foreground, #4ec9b0);
+}
+.kiro-steering-label {
+  font-size: var(--vscode-font-size, 13px);
+  font-weight: 600;
+  color: var(--vscode-foreground, #ffffff);
+}
+.kiro-steering-file-icon {
+  color: var(--vscode-textLink-foreground, #6aa9ff);
+}
+.kiro-steering-file-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: 4px;
+  background-color: var(
+    --vscode-fileLabel-background,
+    rgba(255, 255, 255, 0.08)
+  );
+  color: var(--vscode-fileLabel-foreground, var(--vscode-foreground, #ffffff));
+  font-size: calc(var(--vscode-font-size, 13px) - 3px);
+  font-family: var(--vscode-editor-font-family, monospace);
+  cursor: pointer;
+}
+.kiro-steering-file-label:hover {
+  background-color: var(
+    --vscode-fileLabel-hoverBackground,
+    rgba(255, 255, 255, 0.14)
+  );
+  color: var(
+    --vscode-fileLabel-hoverForeground,
+    var(--vscode-foreground, #ffffff)
+  );
 }

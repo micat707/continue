@@ -165,6 +165,9 @@ export function Chat() {
   const isStreaming = useAppSelector(
     (state) => selectActiveSession(state).isStreaming,
   );
+  const activeSessionId = useAppSelector(
+    (state) => selectActiveSession(state).id,
+  );
   const [stepsOpen] = useState<(boolean | undefined)[]>([]);
   const mainTextInputRef = useRef<HTMLInputElement>(null);
   const stepsDivRef = useRef<HTMLDivElement>(null);
@@ -274,7 +277,7 @@ export function Chat() {
     return isJetBrains();
   }, []);
 
-  useAutoScroll(stepsDivRef, history, isStreaming);
+  useAutoScroll(stepsDivRef, history, isStreaming, activeSessionId);
 
   // Mark the moment React commits this session's tree to the DOM.
   useLayoutEffect(() => {
@@ -433,6 +436,14 @@ export function Chat() {
     [history],
   );
 
+  // Kiro only emits the Included Steering outcome for the first turn of a
+  // session. Continue stores appliedRules on every user item, so render the
+  // rules peek only under the first visible user message.
+  const firstUserMessageIndex = useMemo(
+    () => history.findIndex((item) => item.message.role === "user"),
+    [history],
+  );
+
   const renderChatHistoryItem = useCallback(
     (item: ChatHistoryItemWithMessageId, index: number) => {
       const {
@@ -530,7 +541,9 @@ export function Chat() {
                 isMainInput={false}
                 editorState={editorState ?? item.message.content}
                 contextItems={contextItems}
-                appliedRules={appliedRules}
+                appliedRules={
+                  index === firstUserMessageIndex ? appliedRules : undefined
+                }
                 inputId={message.id}
               />
             </div>
@@ -637,6 +650,7 @@ export function Chat() {
     [
       sendInput,
       isLastUserInput,
+      firstUserMessageIndex,
       history,
       stepsOpen,
       isStreaming,

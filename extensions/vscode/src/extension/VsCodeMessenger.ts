@@ -27,6 +27,7 @@ import { showTutorial } from "../util/tutorial";
 import { getExtensionUri } from "../util/vscode";
 import { VsCodeIde } from "../VsCodeIde";
 import { VsCodeWebviewProtocol } from "../webviewProtocol";
+import { EXTENSION_NAME } from "core/util/constants";
 import { resolveHitlDecision, setHitlProtocol } from "../deepagents/hitlBridge";
 import {
   resolveUserInput,
@@ -34,41 +35,45 @@ import {
 } from "../deepagents/userInputTool";
 import { setExecuteProgressProtocol } from "../deepagents/executeProgressBridge";
 import { listArtifacts, deleteArtifact } from "../deepagents/artifactStore";
-import {
-  getSessionChangedFiles,
-  getSessionPermissionHandle,
-} from "../deepagents/DeepAgentLLM";
-import {
-  currentDateTimeHint,
-  detectShellAsync,
-  getCachedSessionFileTree,
-  getWorkspaceLayout,
-  openFileAncestorDirs,
-  setSessionFileTreeCache,
-  platformCommandGuidelines,
-  prewarmShellDetection,
-  showAgentTerminal,
-  systemInformationHint,
-} from "../deepagents/workspaceBackend";
-import { openFullScreenGUIImpl } from "../commands";
-import {
-  buildPermissionsState,
-  updatePermissionsLayer,
-} from "../deepagents/permissionsPanel";
+import { fullScreenGuiBridge } from "../fullScreenGuiBridge";
 import { setSyncedToolSettings } from "../deepagents/toolPolicyBridge";
 import { bootPerf } from "../util/bootPerf";
 
-import { VsCodeExtension } from "./VsCodeExtension";
+import type { VsCodeExtension } from "./VsCodeExtension";
+
+// DeepAgent's heavy modules are loaded on first use, not during activation.
+// Static imports here would pull deepagents/langchain into the startup graph
+// and add ~1s to the `VsCodeExtension` import.
+type WorkspaceBackendModule = typeof import("../deepagents/workspaceBackend");
+let workspaceBackendPromise: Promise<WorkspaceBackendModule> | undefined;
+function getWorkspaceBackend(): Promise<WorkspaceBackendModule> {
+  return (workspaceBackendPromise ??= import("../deepagents/workspaceBackend"));
+}
+
+type DeepAgentLLMModule = typeof import("../deepagents/DeepAgentLLM");
+let deepAgentLLMPromise: Promise<DeepAgentLLMModule> | undefined;
+function getDeepAgentLLM(): Promise<DeepAgentLLMModule> {
+  return (deepAgentLLMPromise ??= import("../deepagents/DeepAgentLLM"));
+}
+
+type PermissionsPanelModule = typeof import("../deepagents/permissionsPanel");
+let permissionsPanelPromise: Promise<PermissionsPanelModule> | undefined;
+function getPermissionsPanel(): Promise<PermissionsPanelModule> {
+  return (permissionsPanelPromise ??= import("../deepagents/permissionsPanel"));
+}
 
 /**
  * Map a DeepAgent virtual path (`/Folder/a.txt`, as shown on the outcome cards)
  * to its real disk path so diff views can open the actual file. Mirrors
  * DeepAgentChatPanel's resolveRealPath, but without a root override.
  */
-function resolveAgentRealPath(virtualPath: string): string | undefined {
+async function resolveAgentRealPath(
+  virtualPath: string,
+): Promise<string | undefined> {
   const raw = (virtualPath ?? "").trim().replace(/\\/g, "/");
   if (!raw.startsWith("/")) return undefined;
   try {
+    const { getWorkspaceLayout } = await getWorkspaceBackend();
     const { mounts, singleRoot } = getWorkspaceLayout();
     const parts = raw.split("/").filter(Boolean);
     let mount = mounts[0];
@@ -161,9 +166,13 @@ export class VsCodeMessenger {
 
     // Warm the shell detection cache in the background so the first chat
     // request's environment blocks don't wait for a powershell.exe spawn.
+    // The module is loaded lazily so deepagents/langchain stay off the
+    // activation path; the warm-up runs as soon as that chunk is ready.
     bootPerf("VsCodeMessenger ctor: before prewarmShellDetection()");
-    prewarmShellDetection();
-    bootPerf("VsCodeMessenger ctor: prewarmShellDetection() returned");
+    void getWorkspaceBackend()
+      .then(({ prewarmShellDetection }) => prewarmShellDetection())
+      .catch((e) => console.warn("[MicatCode] shell prewarm skipped:", e));
+    bootPerf("VsCodeMessenger ctor: prewarmShellDetection() scheduled");
 
     // Build marker: makes it obvious in the Extension Host console whether the
     // running bundle includes the micat environment-context handlers.
@@ -199,16 +208,20 @@ export class VsCodeMessenger {
     // reads the three-layer state, persists a layer, or clears session memory.
     // Each handler returns the refreshed state so the UI re-renders in one trip.
     this.onWebview("deepAgent/permissions/getState", async ({ data }) => {
+      const { buildPermissionsState } = await getPermissionsPanel();
       return buildPermissionsState((data as any)?.sessionId);
     });
     this.onWebview(
       "deepAgent/permissions/updateLayer",
       async ({ data: { layer, config } }) => {
+        const { updatePermissionsLayer } = await getPermissionsPanel();
         return updatePermissionsLayer(layer, config);
       },
     );
     this.onWebview("deepAgent/permissions/clearSession", async ({ data }) => {
       const sessionId = (data as any)?.sessionId;
+      const [{ getSessionPermissionHandle }, { buildPermissionsState }] =
+        await Promise.all([getDeepAgentLLM(), getPermissionsPanel()]);
       getSessionPermissionHandle(sessionId)?.clear();
       return buildPermissionsState(sessionId);
     });
@@ -223,7 +236,7 @@ export class VsCodeMessenger {
     // opens any config route there, bounce it to a full editor-area tab that
     // boots directly on the requested route (via window.initialRoute).
     this.onWebview("deepAgent/openFullScreenConfig", async ({ data }) => {
-      await openFullScreenGUIImpl?.(data.page);
+      await fullScreenGuiBridge.openFullScreenGUIImpl?.(data.page);
     });
 
     /** WEBVIEW ONLY LISTENERS **/
@@ -292,12 +305,12 @@ export class VsCodeMessenger {
       const resources = files.map((f) => {
         const resourceUri = vscode.Uri.file(f.filepath);
         const originalUri = vscode.Uri.parse(
-          `${VsCodeExtension.continueVirtualDocumentScheme}:${encodeURIComponent(
+          `${EXTENSION_NAME}:${encodeURIComponent(
             f.filepath,
           )}?${encodeURIComponent(f.originalContent ?? "")}`,
         );
         const modifiedUri = vscode.Uri.parse(
-          `${VsCodeExtension.continueVirtualDocumentScheme}:${encodeURIComponent(
+          `${EXTENSION_NAME}:${encodeURIComponent(
             f.filepath,
           )}?${encodeURIComponent(f.newContent ?? "")}`,
         );
@@ -322,7 +335,7 @@ export class VsCodeMessenger {
      */
     this.onWebview("showEditDiff", async ({ data }) => {
       const { title, filepath, originalContent, newContent } = data;
-      const scheme = VsCodeExtension.continueVirtualDocumentScheme;
+      const scheme = EXTENSION_NAME;
       const virtualUri = (side: string, content: string) =>
         vscode.Uri.parse(
           `${scheme}:${encodeURIComponent(`${filepath}/${side}`)}?${encodeURIComponent(content)}`,
@@ -331,7 +344,7 @@ export class VsCodeMessenger {
       let beforeContent = originalContent;
       let rightUri: vscode.Uri | undefined;
       try {
-        const real = resolveAgentRealPath(filepath);
+        const real = await resolveAgentRealPath(filepath);
         if (real) {
           const doc = await vscode.workspace.openTextDocument(
             vscode.Uri.file(real),
@@ -365,9 +378,10 @@ export class VsCodeMessenger {
     // Files the current DeepAgent session wrote/edited via write_file/edit_file
     // (build artifacts from `execute` are excluded). The GUI renders these as a
     // categorized "session changes" summary after the agent finishes.
-    this.onWebview("getSessionChangedFiles", async ({ data }) =>
-      getSessionChangedFiles((data as any)?.sessionId),
-    );
+    this.onWebview("getSessionChangedFiles", async ({ data }) => {
+      const { getSessionChangedFiles } = await getDeepAgentLLM();
+      return getSessionChangedFiles((data as any)?.sessionId);
+    });
 
     this.onWebview("applyToFile", async ({ data }) => {
       const [verticalDiffManager, configHandler] = await Promise.all([
@@ -594,6 +608,7 @@ export class VsCodeMessenger {
       await ide.runCommand(msg.data.command);
     });
     this.onWebviewOrCore("showAgentTerminal", async () => {
+      const { showAgentTerminal } = await getWorkspaceBackend();
       showAgentTerminal();
     });
     this.onWebviewOrCore("getSearchResults", async (msg) => {
@@ -653,6 +668,12 @@ export class VsCodeMessenger {
 
     this.onWebviewOrCore("micatGetPaths", async () => {
       console.log("[MicatCode] micatGetPaths handler reached");
+      const {
+        detectShellAsync,
+        systemInformationHint,
+        platformCommandGuidelines,
+        currentDateTimeHint,
+      } = await getWorkspaceBackend();
       const os = await import("os");
       const platform = os.platform();
       const shell =
@@ -661,7 +682,7 @@ export class VsCodeMessenger {
           : (process.env.SHELL?.split("/").pop() ?? "bash");
       const homeDirUri = vscode.Uri.file(os.homedir()).toString();
       const globalSteeringDirUri = vscode.Uri.file(
-        os.homedir() + "/.micat/steering",
+        os.homedir() + "/.king/steering",
       ).toString();
       const dirs = await ide.getWorkspaceDirs();
       const workspaceRoot =
@@ -709,6 +730,11 @@ export class VsCodeMessenger {
       // Reuse DeepAgent's session tree cache if already captured (avoids a
       // second full traversal when both paths are active).
       const rootPath = vscode.Uri.parse(dirs[0]).fsPath;
+      const {
+        getCachedSessionFileTree,
+        openFileAncestorDirs,
+        setSessionFileTreeCache,
+      } = await getWorkspaceBackend();
       const cached = getCachedSessionFileTree(rootPath);
       if (cached) {
         return cached;

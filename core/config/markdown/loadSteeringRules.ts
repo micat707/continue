@@ -10,10 +10,10 @@ import {
 import { IDE, RuleWithSource } from "../..";
 import { localPathToUri, localPathOrUriToPath } from "../../util/pathToUri";
 
-const MICAT_DIR_NAME = ".micat";
+const KING_DIR_NAME = ".king";
 const STEERING_DIR_NAME = "steering";
 const AGENTS_MD_FILENAME = "AGENTS.md";
-const STEERING_SOURCE = "micat-steering";
+const STEERING_SOURCE = "king-steering";
 const MAX_STEERING_WALK_DEPTH = 5;
 
 /** Kiro-style steering frontmatter fields (in addition to Continue-native ones) */
@@ -77,11 +77,11 @@ function findMarkdownFiles(dirPath: string, depth = 0): string[] {
 }
 
 /**
- * Mirrors Kiro: the global steering directory (~/.micat/steering) is
+ * Mirrors Kiro: the global steering directory (~/.king/steering) is
  * auto-created on load so users always have a place to drop global rules.
  */
 function ensureGlobalSteeringDir(): string | undefined {
-  const dir = path.join(os.homedir(), MICAT_DIR_NAME, STEERING_DIR_NAME);
+  const dir = path.join(os.homedir(), KING_DIR_NAME, STEERING_DIR_NAME);
   try {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
@@ -208,11 +208,11 @@ function steeringFileToRule(args: {
 }
 
 /**
- * Steering files (`.micat/steering/**\/*.md`) are MicatCode's equivalent of
+ * Steering files (`.king/steering/**\/*.md`) are MicatCode's equivalent of
  * Kiro's steering docs, loaded with Kiro semantics:
  *
- * - Two scopes: workspace `<root>/.micat/steering/` and global
- *   `~/.micat/steering/` (auto-created). Workspace rules come first.
+ * - Two scopes: workspace `<root>/.king/steering/` and global
+ *   `~/.king/steering/` (auto-created). Workspace rules come first.
  * - AGENTS.md at each workspace root is loaded as an always-applied,
  *   workspace-scoped steering rule and takes precedence over everything else.
  * - Whether/how a steering file is loaded is decided by its frontmatter
@@ -277,11 +277,11 @@ export async function loadSteeringRules(ide: IDE): Promise<{
     }
   }
 
-  // 2. Workspace-level steering: <root>/.micat/steering/**/*.md
+  // 2. Workspace-level steering: <root>/.king/steering/**/*.md
   for (const workspaceDir of workspaceDirs) {
     try {
       const wsPath = localPathOrUriToPath(workspaceDir);
-      const steeringDir = path.join(wsPath, MICAT_DIR_NAME, STEERING_DIR_NAME);
+      const steeringDir = path.join(wsPath, KING_DIR_NAME, STEERING_DIR_NAME);
       const files = findMarkdownFiles(steeringDir);
       for (const filePath of files) {
         const displayName = path
@@ -304,7 +304,7 @@ export async function loadSteeringRules(ide: IDE): Promise<{
     }
   }
 
-  // 3. Global-level steering: ~/.micat/steering/**/*.md (dir auto-created)
+  // 3. Global-level steering: ~/.king/steering/**/*.md (dir auto-created)
   const globalDir = ensureGlobalSteeringDir();
   if (globalDir) {
     const files = findMarkdownFiles(globalDir);

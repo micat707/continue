@@ -136,12 +136,13 @@ const isFileInDirectory = (
  * Checks if a rule is a root-level rule (.continue directory or no file path)
  */
 const isRootLevelRule = (rule: RuleWithSource): boolean => {
-  // MicatCode steering files live in .micat/ directories - they must be
+  // MicatCode steering files live in .king/ directories - they must be
   // treated as root-level so their globs match files across the whole
-  // workspace instead of being restricted to the .micat/steering directory.
+  // workspace instead of being restricted to the .king/steering directory.
   return (
     !rule.sourceFile ||
     rule.sourceFile.includes(".continue/") ||
+    rule.sourceFile.includes(".king/") ||
     rule.sourceFile.includes(".micat/")
   );
 };

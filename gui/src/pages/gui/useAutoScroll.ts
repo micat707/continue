@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ChatHistoryItemWithMessageId } from "../../redux/slices/sessionSlice";
 
 function getNumUserMsgs(history: ChatHistoryItemWithMessageId[]) {
@@ -46,6 +46,7 @@ export const useAutoScroll = (
   ref: React.RefObject<HTMLDivElement | null>,
   history: ChatHistoryItemWithMessageId[],
   isStreaming?: boolean,
+  sessionId?: string,
 ) => {
   const numUserMsgs = useMemo(() => getNumUserMsgs(history), [history.length]);
   // Keep the latest streaming flag reachable from the observer callbacks,
@@ -87,6 +88,10 @@ export const useAutoScroll = (
       elem.style.paddingBottom = `${band + SAFE_GAP_PX}px`;
     };
     recomputeBand();
+    console.log(
+      "[tabScroll] effect setup",
+      `st=${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
+    );
 
     const onScroll = () => {
       const now = performance.now();
@@ -128,8 +133,14 @@ export const useAutoScroll = (
           // Explicit "instant" overrides any inherited scroll-behavior, and
           // guarantees the scroll event lands immediately (well inside the
           // programmatic window).
+          const stBefore = elem.scrollTop;
           elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
           programmaticUntil = performance.now() + PROGRAMMATIC_WINDOW_MS;
+          console.log(
+            "[tabScroll] pin",
+            reason,
+            `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} session=${sessionId?.slice(0, 8)}`,
+          );
           debug(reason, "pin", {
             sh: elem.scrollHeight,
             ch: elem.clientHeight,
@@ -201,17 +212,50 @@ export const useAutoScroll = (
       stripObserver?.disconnect();
       elem.removeEventListener("scroll", onScroll);
     };
-  }, [ref, history.length]);
+  }, [ref, history.length, sessionId]);
 
-  // A new user message always snaps to the bottom: the user just sent it from
-  // the composer and expects to see their question and the answer — even if
-  // they had scrolled up while composing.
+  const lastSessionHistoryRef = useRef("");
+  const lastUserMsgCountRef = useRef<
+    { sessionId?: string; count: number } | undefined
+  >(undefined);
+
+  // Tab switch / session load: snap before paint. The previous rAF-based snap
+  // happened after React committed, so the new session was briefly painted at
+  // scrollTop=0 and then visibly slid upward to the bottom.
+  useLayoutEffect(() => {
+    const elem = ref.current;
+    if (!elem) return;
+    const key = `${sessionId ?? ""}:${history.length}`;
+    if (lastSessionHistoryRef.current === key) return;
+    lastSessionHistoryRef.current = key;
+    const stBefore = elem.scrollTop;
+    elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
+    console.log(
+      "[tabScroll] session snap (layout)",
+      `stBefore=${stBefore} stAfter=${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
+    );
+  }, [ref, sessionId, history.length]);
+
+  // A new user message in the same session still snaps after rAF, because the
+  // message DOM may grow after commit. Tab switches are skipped here: they are
+  // handled pre-paint above and would otherwise cause a second visible jump.
   useEffect(() => {
     const elem = ref.current;
     if (!elem) return;
+    const prev = lastUserMsgCountRef.current;
+    lastUserMsgCountRef.current = { sessionId, count: numUserMsgs };
+    if (!prev || prev.sessionId !== sessionId || numUserMsgs <= prev.count) {
+      return;
+    }
+    const stBefore = elem.scrollTop;
     const raf = requestAnimationFrame(() => {
+      const stBeforeRaf = elem.scrollTop;
       elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
+      console.log(
+        "[tabScroll] new-user snap",
+        `stBefore=${stBefore} stBeforeRaf=${stBeforeRaf} stAfter=${elem.scrollTop} sh=${elem.scrollHeight} session=${sessionId?.slice(0, 8)}`,
+      );
     });
     return () => cancelAnimationFrame(raf);
-  }, [numUserMsgs, ref]);
+  }, [numUserMsgs, ref, sessionId]);
 };

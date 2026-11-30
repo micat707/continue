@@ -1,6 +1,5 @@
-import { ChevronDownIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { ComponentType, useState } from "react";
-import { vscBackground } from ".";
 
 interface ToggleProps {
   children: React.ReactNode;
@@ -13,56 +12,30 @@ interface ToggleProps {
 function ToggleDiv({
   children,
   title,
-  icon: Icon,
   testId = "context-items-peek",
   defaultOpen = false,
 }: ToggleProps) {
   const [open, setOpen] = useState(defaultOpen);
-  const [isHovered, setIsHovered] = useState(false);
 
   return (
-    <div
-      className={`pl-2`}
-      style={{
-        backgroundColor: vscBackground,
-      }}
-    >
-      <div
-        className="text-description flex cursor-pointer items-center justify-start text-xs hover:brightness-125"
+    <div className="kiro-collapsible-container" data-open={open}>
+      <button
+        type="button"
+        className="kiro-collapsible-toggle"
         onClick={() => setOpen((prev) => !prev)}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
+        aria-expanded={open}
+        aria-label={open ? "Collapse" : "Expand"}
         data-testid={testId}
       >
-        <div className="relative h-4 w-4">
-          {Icon && !isHovered && !open ? (
-            <Icon className="absolute h-4 w-4" />
-          ) : (
-            <>
-              <ChevronRightIcon
-                className={`absolute h-4 w-4 transition-all duration-200 ease-in-out ${
-                  open ? "rotate-90 opacity-0" : "rotate-0 opacity-100"
-                }`}
-              />
-              <ChevronDownIcon
-                className={`absolute h-4 w-4 transition-all duration-200 ease-in-out ${
-                  open ? "rotate-0 opacity-100" : "-rotate-90 opacity-0"
-                }`}
-              />
-            </>
-          )}
-        </div>
-        <span className="ml-1 text-xs transition-colors duration-200">
-          {title}
-        </span>
-      </div>
-
+        <ChevronRightIcon className="kiro-collapsible-chevron" />
+        <span className="kiro-collapsible-label">{title}</span>
+      </button>
       <div
-        className={`mt-2 overflow-y-auto transition-all duration-300 ease-in-out ${
-          open ? "max-h-[50vh] opacity-100" : "max-h-0 opacity-0"
-        }`}
+        className="kiro-collapsible-content-wrapper"
+        data-open={open}
+        aria-hidden={!open}
       >
-        {children}
+        <div className="kiro-collapsible-content">{children}</div>
       </div>
     </div>
   );

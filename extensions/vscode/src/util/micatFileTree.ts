@@ -44,7 +44,8 @@ const EXCLUDED_DIRS = new Set([
   "vendor",
   ".next",
   ".kiro",
-  ".micat", // our own config/steering dir (Kiro excludes .kiro the same way)
+  ".micat", // legacy config/steering dir
+  ".king", // current config/steering dir (Kiro excludes .kiro the same way)
   "tmp", // scratch/offload logs: noise in the tree
 ]);
 // Kiro's k4 file glob list (bundle @176847-176925), applied via fe3's endsWith

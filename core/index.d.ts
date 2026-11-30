@@ -1953,7 +1953,7 @@ export type RuleSource =
   | "json-systemMessage"
   | ".continuerules"
   | "agentFile"
-  | "micat-steering";
+  | "king-steering";
 
 export interface RuleMetadata {
   name?: string;

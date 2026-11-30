@@ -55,6 +55,8 @@ function ParallelListeners() {
     (store) => store.ui.reasoningSettings,
   );
   const hasDoneInitialConfigLoad = useRef(false);
+  const initialLoadStartedRef = useRef(false);
+  const initialLoadInFlightRef = useRef(false);
 
   // Load symbols for chat on any session change
   const sessionId = useAppSelector((state) => selectActiveSession(state).id);
@@ -114,30 +116,43 @@ function ParallelListeners() {
 
   // Load config from the IDE
   useEffect(() => {
-    async function initialLoadConfig() {
-      bootPerf("GUI: initialLoadConfig request START");
-      dispatch(setIsSessionMetadataLoading(true));
-      dispatch(setConfigLoading(true));
-      const result = await ideMessenger.request(
-        "config/getSerializedProfileInfo",
-        undefined,
-      );
-      bootPerf(
-        `GUI: config/getSerializedProfileInfo returned (${result.status})`,
-      );
-      if (result.status === "success") {
-        await handleConfigUpdate(true, result.content);
-        bootPerf("GUI: handleConfigUpdate done");
-      }
-      dispatch(setConfigLoading(false));
-      if (initialSessionId) {
-        await dispatch(
-          loadSession({
-            sessionId: initialSessionId,
-            saveCurrentSession: false,
-          }),
+    async function initialLoadConfig(force = false) {
+      // React StrictMode runs effects twice in dev. Without this guard the
+      // config IPC and the initial loadSession are dispatched twice, which
+      // makes the first session render jump. The 2s retry below is still
+      // allowed to force a new attempt if the first one failed.
+      if (initialLoadInFlightRef.current) return;
+      if (initialLoadStartedRef.current && !force) return;
+      initialLoadStartedRef.current = true;
+      initialLoadInFlightRef.current = true;
+
+      try {
+        bootPerf("GUI: initialLoadConfig request START");
+        dispatch(setIsSessionMetadataLoading(true));
+        dispatch(setConfigLoading(true));
+        const result = await ideMessenger.request(
+          "config/getSerializedProfileInfo",
+          undefined,
         );
-        bootPerf("GUI: initial loadSession done");
+        bootPerf(
+          `GUI: config/getSerializedProfileInfo returned (${result.status})`,
+        );
+        if (result.status === "success") {
+          await handleConfigUpdate(true, result.content);
+          bootPerf("GUI: handleConfigUpdate done");
+        }
+        dispatch(setConfigLoading(false));
+        if (initialSessionId) {
+          await dispatch(
+            loadSession({
+              sessionId: initialSessionId,
+              saveCurrentSession: false,
+            }),
+          );
+          bootPerf("GUI: initial loadSession done");
+        }
+      } finally {
+        initialLoadInFlightRef.current = false;
       }
     }
     void initialLoadConfig();
@@ -151,7 +166,7 @@ function ParallelListeners() {
         // This triggers sending pending status to the GUI for relevant docs indexes
         clearInterval(interval);
       } else {
-        void initialLoadConfig();
+        void initialLoadConfig(true);
       }
     }, 2_000);
 

@@ -1,4 +1,8 @@
-import { DocumentTextIcon, GlobeAltIcon } from "@heroicons/react/24/outline";
+import {
+  CheckCircleIcon,
+  DocumentTextIcon,
+  GlobeAltIcon,
+} from "@heroicons/react/24/outline";
 import { RuleMetadata } from "core";
 import { getRuleSourceDisplayName } from "core/llm/rules/rules-utils";
 import { ComponentType, useMemo } from "react";
@@ -17,36 +21,32 @@ interface RulesPeekItemProps {
 export function RulesPeekItem({ rule }: RulesPeekItemProps) {
   const isGlobal = rule.alwaysApply ?? !rule.globs;
   const openRule = useOpenRule();
+  const label = rule.name || "Agent rule";
+  const detail = isGlobal
+    ? "Always applied"
+    : `Pattern: ${typeof rule.globs === "string" ? rule.globs : Array.isArray(rule.globs) ? rule.globs.join(", ") : ""}`;
+  const source = getRuleSourceDisplayName(rule);
+  const sourcePath = rule.sourceFile ?? source;
+  const tooltip = rule.sourceFile
+    ? `${rule.sourceFile}\n${detail}`
+    : `${label}\n${detail}\nSource: ${source}`;
 
   return (
-    <div
-      className={`group mr-2 flex flex-col overflow-hidden rounded px-1.5 py-1 text-xs hover:bg-white/10`}
+    <button
+      type="button"
+      className="kiro-steering-file-label"
       data-testid="rules-peek-item"
+      data-tooltip-content={sourcePath}
       onClick={() => openRule(rule)}
+      title={tooltip}
     >
-      <div className="flex w-full items-center">
-        {isGlobal ? (
-          <GlobeAltIcon className="text-description-muted mr-2 h-4 w-4 flex-shrink-0" />
-        ) : (
-          <DocumentTextIcon className="text-description-muted mr-2 h-4 w-4 flex-shrink-0" />
-        )}
-
-        <div className="flex min-w-0 flex-1 gap-2 text-xs">
-          <div className="max-w-[50%] flex-shrink-0 truncate font-medium">
-            {rule.name || "Agent rule"}
-          </div>
-
-          <div className="min-w-0 flex-1 overflow-hidden truncate whitespace-nowrap text-xs text-gray-500">
-            {isGlobal
-              ? "Always applied"
-              : `Pattern: ${typeof rule.globs === "string" ? rule.globs : Array.isArray(rule.globs) ? rule.globs.join(", ") : ""}`}
-          </div>
-        </div>
-      </div>
-      <div className="mt-1 pl-6 pr-2 text-xs text-gray-500">
-        Source: {getRuleSourceDisplayName(rule)}
-      </div>
-    </div>
+      {isGlobal ? (
+        <GlobeAltIcon className="kiro-steering-file-icon h-3 w-3 flex-shrink-0" />
+      ) : (
+        <DocumentTextIcon className="kiro-steering-file-icon h-3 w-3 flex-shrink-0" />
+      )}
+      <span className="max-w-[220px] truncate">{label}</span>
+    </button>
   );
 }
 
@@ -60,14 +60,14 @@ export function RulesPeek({ appliedRules, icon }: RulesPeekProps) {
   }
 
   return (
-    <ToggleDiv
-      icon={icon}
-      title={`${rules.length} rule${rules.length > 1 ? "s" : ""}`}
-      testId="rules-peek"
-    >
-      {rules.map((rule, idx) => (
-        <RulesPeekItem key={`rule-${idx}`} rule={rule} />
-      ))}
+    <ToggleDiv icon={icon} title="Included Steering" testId="rules-peek">
+      <div className="kiro-steering-outcome">
+        <CheckCircleIcon className="kiro-steering-accepted-icon" />
+        <span className="kiro-steering-label">Included Steering</span>
+        {rules.map((rule, idx) => (
+          <RulesPeekItem key={`rule-${idx}`} rule={rule} />
+        ))}
+      </div>
     </ToggleDiv>
   );
 }
