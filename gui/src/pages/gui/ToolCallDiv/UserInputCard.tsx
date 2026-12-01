@@ -408,11 +408,21 @@ export function UserInputCard({
       }
     : { requestId: "pending", question, options, questions };
 
+  // Optimistic local answer: the wrapper below calls onSubmit and remembers
+  // the response here. The extension's toolResult may arrive late (or with a
+  // different id for sub-agent user_input), so collapse the card as soon as
+  // the user submits instead of leaving a live "Input required" card behind.
+  const [localAnswer, setLocalAnswer] = useState<string | null>(null);
+  useEffect(() => {
+    setLocalAnswer(null);
+  }, [effective.requestId]);
+
   // Kiro's toolCallUpdate: when the tool result arrives, swap the interactive
   // question for a compact answered summary IN PLACE (same toolCallId key)
   // instead of appending a second card further down the chat.
-  if (toolCallState.status === "done") {
-    const answer = extractAnswer(toolCallState.output?.[0]?.content);
+  if (toolCallState.status === "done" || localAnswer !== null) {
+    const answer =
+      extractAnswer(toolCallState.output?.[0]?.content) || localAnswer || "";
     const entries = answer ? parseAnswerEntries(answer) : null;
     return (
       <div className="agent-outcome user-input-outcome">
@@ -466,6 +476,7 @@ export function UserInputCard({
       options={effective.options}
       questions={effective.questions}
       onSubmit={(response) => {
+        setLocalAnswer(response.answer);
         void ideMessenger.post("userInputResponse", response);
       }}
     />

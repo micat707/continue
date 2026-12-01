@@ -22,6 +22,12 @@ interface Category {
   exts: string[];
 }
 
+interface ChangedFile {
+  filepath: string;
+  originalContent?: string;
+  newContent?: string;
+}
+
 const CATEGORIES: Category[] = [
   { key: "sql", label: "SQL 文件", exts: ["sql"] },
   {
@@ -99,9 +105,11 @@ function classify(filepath: string): string {
 }
 
 function shortName(filepath: string): string {
+  // Show only the file name in the list; the full path stays in the hover
+  // `title` and is used for opening the diff. Long Windows paths (e.g.
+  // H:\a\b\c\TestB.txt) would otherwise make the list hard to read.
   const parts = filepath.split(/[\\/]/).filter(Boolean);
-  if (parts.length <= 2) return filepath;
-  return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+  return parts[parts.length - 1] ?? filepath;
 }
 
 export function SessionChangesSummary({
@@ -112,20 +120,43 @@ export function SessionChangesSummary({
   sessionKey: string;
 }) {
   const ideMessenger = useContext(IdeMessengerContext);
-  const [files, setFiles] = useState<string[] | null>(null);
+  const [files, setFiles] = useState<ChangedFile[] | null>(null);
+  // Kiro keeps the end-of-answer file list collapsed; click to reveal details.
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!visible) {
       return;
     }
     let cancelled = false;
+    console.log(
+      `[SessionChanges] request | visible=${visible} | sessionKey=${sessionKey || "(none)"}`,
+    );
     ideMessenger
       .request("getSessionChangedFiles", { sessionId: sessionKey || undefined })
       .then((result: any) => {
         if (cancelled) return;
-        setFiles(Array.isArray(result?.content) ? result.content : []);
+        const raw: any[] = Array.isArray(result?.content) ? result.content : [];
+        const got: ChangedFile[] = raw.map((f) =>
+          typeof f === "string"
+            ? { filepath: f }
+            : {
+                filepath: String(f?.filepath ?? ""),
+                originalContent:
+                  typeof f?.originalContent === "string"
+                    ? f.originalContent
+                    : undefined,
+                newContent:
+                  typeof f?.newContent === "string" ? f.newContent : undefined,
+              },
+        );
+        console.log(
+          `[SessionChanges] response | sessionKey=${sessionKey || "(none)"} | files=${JSON.stringify(got.map((f) => f.filepath))}`,
+        );
+        setFiles(got);
       })
-      .catch(() => {
+      .catch((e) => {
+        console.log(`[SessionChanges] error | ${e?.message ?? String(e)}`);
         if (!cancelled) setFiles([]);
       });
     return () => {
@@ -136,12 +167,34 @@ export function SessionChangesSummary({
   const groups = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const f of files ?? []) {
-      const key = classify(f);
+      const key = classify(f.filepath);
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(f);
     }
     return map;
   }, [files]);
+
+  // Click a changed file: open a diff using the before/after content cached
+  // when the agent wrote the file. No git lookup needed — works for any path.
+  const openFileDiff = (file: ChangedFile) => {
+    const hasDiff =
+      typeof file.originalContent === "string" ||
+      typeof file.newContent === "string";
+    if (hasDiff) {
+      ideMessenger.post("showChanges", {
+        title: file.filepath,
+        files: [
+          {
+            filepath: file.filepath,
+            originalContent: file.originalContent ?? "",
+            newContent: file.newContent ?? "",
+          },
+        ],
+      });
+    } else {
+      ideMessenger.post("openFile", { path: file.filepath });
+    }
+  };
 
   if (!files || files.length === 0) {
     return null;
@@ -149,21 +202,37 @@ export function SessionChangesSummary({
 
   return (
     <div className="session-changes-summary">
-      <div className="session-changes-title">
-        本次对话改动的文件（{files.length}）
+      <div
+        className="session-changes-title session-changes-title-toggle"
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+      >
+        <span>本次文件修改汇总（{files.length}）</span>
+        <span className="session-changes-toggle">
+          {expanded ? "收起 ▲" : "展开 ▼"}
+        </span>
       </div>
-      {CATEGORIES.map((cat) => {
-        const list = groups.get(cat.key);
-        if (!list || list.length === 0) return null;
-        return (
-          <FileGroup
-            key={cat.key}
-            label={cat.label}
-            files={list}
-            onOpen={(f) => ideMessenger.post("openFile", { path: f })}
-          />
-        );
-      })}
+      {expanded &&
+        CATEGORIES.map((cat) => {
+          const list = groups.get(cat.key);
+          if (!list || list.length === 0) return null;
+          return (
+            <FileGroup
+              key={cat.key}
+              label={cat.label}
+              files={list}
+              onOpen={openFileDiff}
+            />
+          );
+        })}
     </div>
   );
 }
@@ -174,38 +243,39 @@ function FileGroup({
   onOpen,
 }: {
   label: string;
-  files: string[];
-  onOpen: (path: string) => void;
+  files: ChangedFile[];
+  onOpen: (file: ChangedFile) => void;
 }) {
-  const [open, setOpen] = useState(files.length <= 3);
-  const shown = open ? files : files.slice(0, 3);
+  const [open, setOpen] = useState(true);
 
   return (
     <div className="session-changes-group">
       <div
         className="session-changes-group-head"
-        onClick={() => files.length > 3 && setOpen((o) => !o)}
-        title={files.length > 3 ? (open ? "收起" : "展开") : undefined}
+        onClick={() => setOpen((o) => !o)}
+        title={label}
       >
-        <span className="session-changes-group-label">
-          {label}（{files.length}）
-        </span>
-        {files.length > 3 && (
-          <span className="session-changes-toggle">
-            {open ? "收起 ▲" : "展开 ▼"}
-          </span>
-        )}
+        <span className="session-changes-caret">{open ? "▾" : "▸"}</span>
+        <span className="session-changes-group-label">{label}</span>
+        <span className="session-changes-count">{files.length}</span>
       </div>
-      {shown.map((f, i) => (
-        <div
-          key={i}
-          className="session-changes-file"
-          title={f}
-          onClick={() => onOpen(f)}
-        >
-          {shortName(f)}
+      {open && (
+        <div className="session-changes-files">
+          {files.map((f) => (
+            <div
+              key={f.filepath}
+              className="session-changes-file"
+              title={`${f.filepath}\n（点击展示修改 diff）`}
+              onClick={() => onOpen(f)}
+            >
+              <span className="session-changes-file-icon">▤</span>
+              <span className="session-changes-file-name">
+                {shortName(f.filepath)}
+              </span>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }

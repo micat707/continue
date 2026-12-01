@@ -126,29 +126,34 @@ export function FindAndReplaceDisplay({
     return "";
   }, [editingFileContents, edits]);
 
+  // Final content after all edits — shared by the inline diff, the file-label
+  // click and the "View diff" button so all three show the same diff.
+  const contentsAfterReplace = useMemo(() => {
+    if (typeof newFileContents === "string") return newFileContents;
+    let result = currentFileContent;
+    try {
+      for (let i = 0; i < edits.length; i++) {
+        const {
+          old_string: oldString,
+          new_string: newString,
+          replace_all: replaceAll,
+        } = edits[i];
+        result = executeFindAndReplace(
+          result,
+          oldString,
+          newString,
+          !!replaceAll,
+          i,
+        );
+      }
+    } catch {
+      /* keep best-effort content */
+    }
+    return result;
+  }, [currentFileContent, newFileContents, edits]);
+
   const diffResult = useMemo(() => {
     try {
-      let contentsAfterReplace = newFileContents;
-      if (typeof contentsAfterReplace === "undefined") {
-        // Apply all edits sequentially
-        contentsAfterReplace = currentFileContent;
-        for (let i = 0; i < edits.length; i++) {
-          const {
-            old_string: oldString,
-            new_string: newString,
-            replace_all: replaceAll,
-          } = edits[i];
-          contentsAfterReplace = executeFindAndReplace(
-            contentsAfterReplace,
-            oldString,
-            newString,
-            !!replaceAll,
-            i,
-          );
-        }
-      }
-
-      // Generate diff between original and final content
       const diff = diffLines(currentFileContent, contentsAfterReplace);
       return { diff, error: null };
     } catch (error) {
@@ -157,7 +162,7 @@ export function FindAndReplaceDisplay({
         error: error instanceof Error ? error.message : "Unknown error",
       };
     }
-  }, [currentFileContent, newFileContents, edits]);
+  }, [currentFileContent, contentsAfterReplace]);
 
   // Kiro's "accepted edit" badge is a circled pencil (green when done, amber
   // while pending). Once reverted, Kiro swaps it for a green circled check.
@@ -189,18 +194,28 @@ export function FindAndReplaceDisplay({
 
   const fileReference = fileUri ?? relativeFilePath ?? "";
 
+  // Open the real diff using the content already computed for this card.
+  const openDiff = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    console.log(
+      `[FindAndReplace] openDiff | fileReference=${fileReference} | hasNew=${typeof newFileContents === "string"} | edits=${edits.length}`,
+    );
+    if (!fileReference) return;
+    ideMessenger.post("showEditDiff", {
+      title: `${displayName || "file"} (Agent changes)`,
+      filepath: fileReference,
+      originalContent: currentFileContent,
+      newContent: contentsAfterReplace,
+    });
+  };
+
   // File pill (shared by the running row and the review card).
   const fileLabelButton = (
     <button
       type="button"
       className="file-label"
-      title={fileReference}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (fileUri) {
-          ideMessenger.post("openFile", { path: fileUri });
-        }
-      }}
+      title={`${fileReference}\n（点击展示 diff）`}
+      onClick={openDiff}
     >
       <FileIcon />
       <span className="file-label-name">{displayName || "..."}</span>
@@ -271,13 +286,7 @@ export function FindAndReplaceDisplay({
                   className="kiro-button kiro-icon-button"
                   title="View diff"
                   aria-label="View diff"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    ideMessenger.post("showChanges", {
-                      title: `Changes in ${displayName || "file"}`,
-                      files: [{ filepath: fileReference }],
-                    });
-                  }}
+                  onClick={openDiff}
                 >
                   <CompareChangesIcon />
                 </button>

@@ -178,10 +178,15 @@ export const useAutoScroll = (
       characterData: true,
     });
     const composerEl = elem.parentElement?.querySelector(".kiro-chat-input");
+    let composerFrame = 0;
     const composerObserver = composerEl
       ? new ResizeObserver(() => {
-          recomputeBand();
-          maybeFollow("composer-resize");
+          if (composerFrame) return;
+          composerFrame = requestAnimationFrame(() => {
+            composerFrame = 0;
+            recomputeBand();
+            maybeFollow("composer-resize");
+          });
         })
       : undefined;
     if (composerObserver && composerEl) {
@@ -195,10 +200,28 @@ export const useAutoScroll = (
     // the content stops above it instead of being covered; when it unmounts the
     // band settles back to RESERVE_PX (never to 0).
     const stripEl = composerEl?.querySelector(".kiro-lump");
+    let stripFrame = 0;
     const stripObserver = stripEl
       ? new ResizeObserver(() => {
-          recomputeBand();
-          maybeFollow("strip-resize");
+          // Coalesce to a frame and skip writes when the computed band is
+          // unchanged: recomputeBand writes `elem.style.paddingBottom`, which
+          // can re-trigger observers synchronously and produce thousands of
+          // "ResizeObserver loop completed with undelivered notifications".
+          if (stripFrame) return;
+          stripFrame = requestAnimationFrame(() => {
+            stripFrame = 0;
+            const strip = composerEl?.querySelector(
+              ".kiro-lump",
+            ) as HTMLElement | null;
+            const measured = strip
+              ? Math.ceil(strip.getBoundingClientRect().height) + 4
+              : 0;
+            const next = Math.max(measured, RESERVE_PX) + SAFE_GAP_PX;
+            if (elem.style.paddingBottom !== `${next}px`) {
+              elem.style.paddingBottom = `${next}px`;
+            }
+            maybeFollow("strip-resize");
+          });
         })
       : undefined;
     if (stripObserver && stripEl) {
@@ -206,6 +229,8 @@ export const useAutoScroll = (
     }
 
     return () => {
+      if (stripFrame) cancelAnimationFrame(stripFrame);
+      if (composerFrame) cancelAnimationFrame(composerFrame);
       observer.disconnect();
       mutation.disconnect();
       composerObserver?.disconnect();

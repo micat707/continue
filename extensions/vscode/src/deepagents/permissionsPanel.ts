@@ -19,12 +19,15 @@ import {
   type PermissionAction,
   type PermissionConfig,
 } from "./permissions";
-import { loadGlobalConfig, loadWorkspaceConfig } from "./permissionStore";
+import {
+  loadGlobalConfig,
+  loadWorkspaceConfig,
+  writeGlobalConfig,
+  writeWorkspaceConfig,
+} from "./permissionStore";
 import { getWorkspaceFolders } from "./workspaceBackend";
 import { getSessionPermissionHandle } from "./DeepAgentLLM";
 import { getExtensionUri, getNonce } from "../util/vscode";
-
-const SETTING_KEY = "deepAgent.permissions";
 
 const EMPTY_CONFIG: PermissionConfig = {
   trustedDirs: [],
@@ -94,13 +97,10 @@ export async function updatePermissionsLayer(
   layer: "global" | "workspace",
   config: PermissionConfig,
 ): Promise<DeepAgentPermissionsState> {
-  const target =
-    layer === "workspace"
-      ? vscode.ConfigurationTarget.Workspace
-      : vscode.ConfigurationTarget.Global;
-  await vscode.workspace
-    .getConfiguration("continue")
-    .update(SETTING_KEY, config, target);
+  // Persist to `.king/settings.json` (global or workspace) instead of VS Code
+  // settings — keeps the policy in its own portable, inspectable file.
+  if (layer === "workspace") await writeWorkspaceConfig(config);
+  else await writeGlobalConfig(config);
   return buildPermissionsState();
 }
 

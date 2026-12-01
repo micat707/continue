@@ -41,6 +41,14 @@ import { bootPerf } from "../util/bootPerf";
 
 import type { VsCodeExtension } from "./VsCodeExtension";
 
+// Diff snapshots are written lazily (only when a diff is opened) to avoid
+// pulling crypto/fs into the startup graph.
+type DiffSnapshotModule = typeof import("../deepagents/diffSnapshotStore");
+let diffSnapshotPromise: Promise<DiffSnapshotModule> | undefined;
+function getDiffSnapshots(): Promise<DiffSnapshotModule> {
+  return (diffSnapshotPromise ??= import("../deepagents/diffSnapshotStore"));
+}
+
 // DeepAgent's heavy modules are loaded on first use, not during activation.
 // Static imports here would pull deepagents/langchain into the startup graph
 // and add ~1s to the `VsCodeExtension` import.
@@ -364,12 +372,37 @@ export class VsCodeMessenger {
         // File may have been deleted — fall back to the fragment pair.
       }
 
+      // Kiro-aligned persistence: write BOTH sides to disk and open the diff
+      // with real `file:` URIs. VS Code serializes this DiffEditorInput, so the
+      // tab and its content survive a workspace reload / app restart.
+      let beforeUri = virtualUri("before", beforeContent);
+      let afterUri = rightUri ?? virtualUri("after", newContent);
+      try {
+        const { writeDiffSnapshot } = await getDiffSnapshots();
+        const beforePath = await writeDiffSnapshot(
+          filepath,
+          "before",
+          beforeContent,
+        );
+        const afterPath = await writeDiffSnapshot(
+          filepath,
+          "after",
+          newContent,
+        );
+        beforeUri = vscode.Uri.file(beforePath);
+        afterUri = vscode.Uri.file(afterPath);
+      } catch {
+        // Snapshot store unavailable (not initialized) — keep virtual fallback.
+      }
+
       await vscode.commands.executeCommand(
         "vscode.diff",
-        virtualUri("before", beforeContent),
-        rightUri ?? virtualUri("after", newContent),
+        beforeUri,
+        afterUri,
         title,
-        { preview: true },
+        {
+          preview: true,
+        },
       );
     });
 
@@ -380,7 +413,9 @@ export class VsCodeMessenger {
     // categorized "session changes" summary after the agent finishes.
     this.onWebview("getSessionChangedFiles", async ({ data }) => {
       const { getSessionChangedFiles } = await getDeepAgentLLM();
-      return getSessionChangedFiles((data as any)?.sessionId);
+      const sid = (data as any)?.sessionId;
+      const files = await getSessionChangedFiles(sid);
+      return files;
     });
 
     this.onWebview("applyToFile", async ({ data }) => {

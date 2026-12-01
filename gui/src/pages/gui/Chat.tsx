@@ -56,7 +56,6 @@ import { loadLastSession } from "../../redux/thunks/session";
 import { streamResponseThunk } from "../../redux/thunks/streamResponse";
 import { isJetBrains, isMetaEquivalentKeyPressed } from "../../util";
 import { ToolCallDiv } from "./ToolCallDiv";
-import { SessionChangesSummary } from "./SessionChangesSummary";
 
 import { useStore } from "react-redux";
 import FeedbackDialog from "../../components/dialogs/FeedbackDialog";
@@ -270,6 +269,10 @@ export function Chat() {
   const lastSessionId = useAppSelector(
     (state) => selectActiveSession(state).lastSessionId,
   );
+  // `activeSessionId` (declared above) is the CURRENT session's id — use it for
+  // the changed-files summary. `lastSessionId` points to the PREVIOUS session
+  // after a switch (see sessionSlice.newSession), and DeepAgent keys changed
+  // files by the current session, so querying with it returns nothing.
   const hasDismissedExploreDialog = useAppSelector(
     (state) => state.ui.hasDismissedExploreDialog,
   );
@@ -660,6 +663,7 @@ export function Chat() {
       isSessionBusy,
       selectedModel,
       contextPercentage,
+      lastSessionId,
     ],
   );
 
@@ -721,12 +725,6 @@ export function Chat() {
               {index === history.length - 1 && <InlineErrorMessage />}
             </LazyMessageItem>
           ))}
-        {!isSessionBusy && (
-          <SessionChangesSummary
-            visible={!isSessionBusy}
-            sessionKey={lastSessionId ?? ""}
-          />
-        )}
         {history.length === 0 && (
           <WelcomeView showOnboardingCard={onboardingCard.show} />
         )}

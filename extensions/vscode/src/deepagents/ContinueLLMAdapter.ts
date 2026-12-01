@@ -183,6 +183,38 @@ function isInvalidToolCallArgumentsError(
   );
 }
 
+/**
+ * Turn a bare tool failure into an actionable next step for the model. Weak
+ * models otherwise loop on cosmetic rewrites of the same command (observed:
+ * 20x `Get-Content … -replace … | Set-Content …` with the SAME deepagents
+ * "Command lists" error). Appended to the ToolMessage the model sees.
+ */
+function toolFailureHint(content: string): string {
+  const o = content.toLowerCase();
+  if (o.includes("command lists (&&, ||, ;) are not supported")) {
+    return (
+      "\n\n[NEXT STEP] Do NOT retry this command with a different separator or " +
+      "another shell built-in — the runner rejects chained commands (&&, ||, ;, " +
+      "and this parser also rejects pipes/parentheses in some cases). Split the " +
+      "work into SEPARATE execute calls, one simple command each. For file edits " +
+      "use the str_replace / fs_write FILE TOOLS instead of PowerShell " +
+      "Set-Content / -replace."
+    );
+  }
+  if (
+    o.includes("not recognized") ||
+    o.includes("command not found") ||
+    o.includes("commandnotfound")
+  ) {
+    return (
+      "\n\n[NEXT STEP] The command/executable was not found. Do NOT re-run the " +
+      "same command with cosmetic changes. Check the tool name/path, or use the " +
+      "dedicated filesystem tools for file operations."
+    );
+  }
+  return "";
+}
+
 export class ContinueLLMAdapter extends BaseChatModel {
   llm: ILLM;
 
@@ -387,9 +419,10 @@ export class ContinueLLMAdapter extends BaseChatModel {
     }
     if (role === "tool") {
       const tm = m as ToolMessage;
+      const content = this.lcContentToString(tm.content);
       return {
         role: "tool",
-        content: this.lcContentToString(tm.content),
+        content: content + toolFailureHint(content),
         toolCallId:
           (tm as unknown as { tool_call_id?: string }).tool_call_id ?? "",
       };

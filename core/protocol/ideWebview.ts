@@ -219,6 +219,9 @@ export type ToWebviewFromIdeProtocol = ToWebviewFromIdeOrCoreProtocol & {
         actionRequests?: Array<{
           name?: string;
           args?: Record<string, unknown>;
+          /** Display-only REAL absolute path for the approval card; the
+           * original virtual `args.path` is still used for trust decisions. */
+          displayPath?: string;
         }>;
         reviewConfigs?: unknown;
       };

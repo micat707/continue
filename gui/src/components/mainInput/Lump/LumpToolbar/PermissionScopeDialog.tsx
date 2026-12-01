@@ -11,7 +11,10 @@ export interface PermissionChoice {
 
 export interface PermissionScopeRequest {
   toolName: string;
+  /** Original virtual path — used for trustedDir / permission memory. */
   path: string;
+  /** Real absolute path — display only, so the user sees the actual file. */
+  displayPath?: string;
   onConfirm: (choice: PermissionChoice) => void;
   onCancel: () => void;
 }
@@ -54,19 +57,34 @@ function toKiroTitle(name: string): string {
  * choice for the rest of the session.
  * DOM reference: kiro_ref/dom_auth.html `.session-view-input`.
  */
-function buildPathOptions(rawPath: string): PathOption[] {
-  const normalized = (rawPath || ".").replace(/\\/g, "/").replace(/\/+$/, "");
+function pathOptionsFor(rawPath: string): PathOption[] {
+  const replaced = (rawPath || ".").replace(/\\/g, "/");
+  // A root path ("/" or "C:/") is meaningful — don't strip its trailing
+  // slash into an empty string, which made the "full path" option render blank.
+  const isRoot = /^[A-Za-z]?:\/?$/.test(replaced) || replaced === "/";
+  const normalized = isRoot ? replaced : replaced.replace(/\/+$/, "") || "/";
   const idx = normalized.lastIndexOf("/");
   const parent = idx > 0 ? normalized.slice(0, idx) : "";
   const parentPattern = parent ? `${parent}/**` : "**";
 
-  const options: PathOption[] = [
+  return [
     { value: "full", label: normalized, trustedDir: normalized },
     { value: "parent", label: parentPattern, trustedDir: parent || "**" },
     { value: "all", label: "**", trustedDir: "**" },
   ];
+}
+
+function buildPathOptions(rawPath: string, displayPath?: string): PathOption[] {
+  const auth = pathOptionsFor(rawPath);
+  const display = displayPath ? pathOptionsFor(displayPath) : auth;
+  // trustedDir comes from the virtual path (permission engine representation);
+  // label comes from the real path so the user sees the actual file/directory.
+  const merged = auth.map((o, i) => ({
+    ...o,
+    label: display[i]?.label ?? o.label,
+  }));
   const seen = new Set<string>();
-  return options.filter((option) => {
+  return merged.filter((option) => {
     if (seen.has(option.label)) return false;
     seen.add(option.label);
     return true;
@@ -76,10 +94,13 @@ function buildPathOptions(rawPath: string): PathOption[] {
 export function PermissionScopeDialog({
   toolName,
   path,
+  displayPath,
   onConfirm,
   onCancel,
 }: PermissionScopeRequest) {
-  const options = buildPathOptions(path);
+  // Display REAL absolute path in the dropdown labels, but keep trustedDir
+  // sourced from the virtual path so permission memory still matches tools.
+  const options = buildPathOptions(path, displayPath);
   const [pattern, setPattern] = useState<PathPattern>("full");
   const [scope, setScope] = useState<PermissionScope>("session");
 

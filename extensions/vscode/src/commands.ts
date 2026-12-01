@@ -285,6 +285,19 @@ const getCommandsMap: (
       });
     },
   );
+  // Persist per-session changed-file snapshots so "本次文件修改汇总" survives
+  // extension-host restarts (the in-memory map alone is lost on reload).
+  void import("./deepagents/DeepAgentLLM").then(({ setChangedFilesRoot }) => {
+    setChangedFilesRoot(extensionContext.globalStorageUri.fsPath);
+  });
+  // Kiro-aligned diff snapshots: both sides of an agent-change diff are
+  // persisted to disk and opened with real `file:` URIs so VS Code restores
+  // the diff tab (and its content) after a reload.
+  void import("./deepagents/diffSnapshotStore").then(
+    ({ setDiffSnapshotRoot }) => {
+      setDiffSnapshotRoot(extensionContext.globalStorageUri.fsPath);
+    },
+  );
 
   // MCP tools for DeepAgent: expose the config source to the wrapped model so
   // MCP servers become part of the DeepAgent tool catalogue.

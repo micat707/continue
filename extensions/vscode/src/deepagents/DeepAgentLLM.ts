@@ -41,6 +41,7 @@ import {
   translateVirtualPathsInCommand,
   withApprovedPaths,
   setExecuteRunId,
+  virtualPathToRealPath,
 } from "./workspaceBackend";
 import { createDeepAgentToolsAsync } from "./acpToolKit";
 import { createToolNameTransformer } from "./toolNameTransformer";
@@ -60,6 +61,13 @@ import { pushArtifactToGui } from "./artifactBridge";
 import { createArtifact } from "./artifactStore";
 import { createSpecTaskResolver, setSpecPathResolver } from "./specTools";
 import * as path from "path";
+import * as fs from "fs";
+import {
+  SessionChangedFile as PersistedChangedFile,
+  loadChangedFiles,
+  saveChangedFiles,
+  setChangedFilesStoreRoot,
+} from "./changedFilesStore";
 import {
   DEFAULT_PERMISSION_CONFIG,
   isReadTool,
@@ -77,6 +85,10 @@ import {
   loadWorkspaceConfig,
 } from "./permissionStore";
 import { requestHitlDecision } from "./hitlBridge";
+import {
+  setUserInputCardEmitter,
+  setUserInputSettleHook,
+} from "./userInputTool";
 import {
   FILE_CONTENT_DISPLAY_RULE,
   NATIVE_TOOL_CALL_RULE,
@@ -192,32 +204,77 @@ class AsyncTextQueue {
  * clutter the change list — only the files the agent deliberately wrote/edited
  * count as "changes this conversation made".
  */
-const changedFilesBySession = new Map<string, Set<string>>();
+export type SessionChangedFile = PersistedChangedFile;
 
-/** Get (or create) the changed-file set for a specific chat session. */
-function getSessionChangedFilesSet(sessionId: string): Set<string> {
-  let set = changedFilesBySession.get(sessionId);
-  if (!set) {
-    set = new Set<string>();
-    changedFilesBySession.set(sessionId, set);
+const changedFilesBySession = new Map<
+  string,
+  Map<string, SessionChangedFile>
+>();
+const loadedSessions = new Set<string>();
+
+/** Initialize disk persistence for changed-files (called once at activation). */
+export function setChangedFilesRoot(globalStoragePath: string): void {
+  setChangedFilesStoreRoot(globalStoragePath);
+}
+
+/** Ensure a session's map is hydrated from disk before it is read. */
+async function ensureSessionLoaded(sessionId: string): Promise<void> {
+  if (loadedSessions.has(sessionId)) return;
+  loadedSessions.add(sessionId);
+  const persisted = await loadChangedFiles(sessionId);
+  if (persisted.length === 0) return;
+  const map = getSessionChangedFilesMap(sessionId);
+  for (const f of persisted) {
+    if (f?.filepath) map.set(f.filepath, f);
   }
-  return set;
+}
+
+/** Get (or create) the changed-file map for a specific chat session. */
+function getSessionChangedFilesMap(
+  sessionId: string,
+): Map<string, SessionChangedFile> {
+  let map = changedFilesBySession.get(sessionId);
+  if (!map) {
+    map = new Map<string, SessionChangedFile>();
+    changedFilesBySession.set(sessionId, map);
+  }
+  return map;
+}
+
+/** Persist a session's current map to disk (fire-and-forget safe). */
+function persistSession(sessionId: string): void {
+  const map = changedFilesBySession.get(sessionId);
+  if (!map) return;
+  void saveChangedFiles(sessionId, Array.from(map.values()));
 }
 
 /**
  * Read-only accessor for the GUI's `getSessionChangedFiles` ide command.
- * With a `sessionId`, returns only that session's files; without one, returns
- * the union (backwards compatibility for the legacy global call).
+ * Returns path + cached before/after content so the GUI can show a diff even
+ * for files outside the workspace / not tracked by git. Hydrates from disk on
+ * first access so the summary survives extension-host restarts.
  */
-export function getSessionChangedFiles(sessionId?: string): string[] {
-  if (sessionId) {
-    return Array.from(changedFilesBySession.get(sessionId) ?? []);
+export async function getSessionChangedFiles(
+  sessionId?: string,
+): Promise<SessionChangedFile[]> {
+  if (sessionId) await ensureSessionLoaded(sessionId);
+  else {
+    for (const id of changedFilesBySession.keys())
+      await ensureSessionLoaded(id);
   }
-  const all = new Set<string>();
-  for (const files of changedFilesBySession.values()) {
-    for (const f of files) all.add(f);
+  const result: SessionChangedFile[] = [];
+  const seen = new Set<string>();
+  const maps = sessionId
+    ? [changedFilesBySession.get(sessionId)].filter(Boolean)
+    : Array.from(changedFilesBySession.values());
+  for (const map of maps) {
+    for (const f of map?.values() ?? []) {
+      if (seen.has(f.filepath)) continue;
+      seen.add(f.filepath);
+      result.push(f);
+    }
   }
-  return Array.from(all);
+  return result;
 }
 
 /**
@@ -258,8 +315,9 @@ async function buildSessionRuntime(
   // is completely isolated from every other session. No "first turn clears
   // memory" heuristic is needed any more.
   const approvedPaths = new Set<string>();
-  // Files this session wrote/edited — private set keyed by the owning session.
-  const sessionChangedFiles = getSessionChangedFilesSet(sessionId);
+  // Files this session wrote/edited — private map keyed by the owning session,
+  // with cached before/after content for GUI diff display.
+  const sessionChangedFiles = getSessionChangedFilesMap(sessionId);
   // Spec workflow is OFF by default. Only the model calling
   // `start_spec_workflow` flips this flag for this session.
   const specController = new SpecWorkflowController();
@@ -699,6 +757,50 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
       console.log(`[DeepAgent] <<< HITL heartbeat stop | reason=${reason}`);
     };
 
+    // Kiro `handleUserInputAction`: a user_input card must exist before the
+    // question is asked. For sub-agent user_input the real toolCall chunk can
+    // never reach the GUI (subagentProducer runs only AFTER toolProducer,
+    // which is blocked awaiting this tool's output) — so mount the card here
+    // from the tool's own input.
+    //
+    // IMPORTANT: each question gets a UNIQUE id from its requestId. Never
+    // dedupe these by argument fingerprint: consecutive questions often have
+    // identical/near-identical args, and reusing the previous card id made the
+    // new card mount onto an already-"done" React key — it rendered as an
+    // answered summary, no Submit button, and the answer was never sent.
+    const heartbeatByRequest = new Set<string>();
+    // FIFO of eager-card ids, consumed by whichever producer sees the matching
+    // toolResult (main agent toolProducer or subagentProducer) so the question
+    // card is completed with the SAME id and collapses to its answer summary.
+    const userInputCardIds: string[] = [];
+    setUserInputCardEmitter(({ requestId, input }) => {
+      if (_signal?.aborted) return;
+      const args = formatToolInput(input);
+      const id = `deepagent-user_input-${requestId}`;
+      userInputCardIds.push(id);
+      queue.push({
+        kind: "toolCall",
+        toolCall: {
+          id,
+          type: "function",
+          function: { name: "user_input", arguments: args },
+        },
+      });
+      // The GUI watchdog kills a stream with no chunks for 180s. While the
+      // question card waits for a human (especially a sub-agent one, which has
+      // no toolProducer heartbeat), keep the stream alive with invisible beats.
+      if (!heartbeatByRequest.has(requestId)) {
+        heartbeatByRequest.add(requestId);
+        beginHitlHeartbeat("user_input");
+      }
+      console.log(
+        `[DeepAgent] user_input card emitted | toolCallId=${id} | requestId=${requestId}`,
+      );
+    });
+    setUserInputSettleHook((requestId) => {
+      if (heartbeatByRequest.delete(requestId)) endHitlHeartbeat("user_input");
+    });
+
     const pump = async (run: any): Promise<boolean> => {
       // Correlation table for invoke_sub_agent → its native card id. The
       // subagent envelope prefers `sub.cause.tool_call_id`, but langchain's
@@ -841,6 +943,9 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
       const toolProducer = (async () => {
         try {
           for await (const call of run.toolCalls ?? []) {
+            // File write/append/replace tool currently being processed — cached
+            // before the write, updated with newContent after it completes.
+            let pendingChangedFile: SessionChangedFile | undefined;
             if (_signal?.aborted) {
               console.log(`[DeepAgent] toolProducer stops: signal aborted`);
               break;
@@ -924,8 +1029,40 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                       rootOverride ??
                       getWorkspaceLayout(rootOverride).mounts[0]?.realPath ??
                       "";
-                    sessionChangedFiles.add(
-                      path.isAbsolute(fp) ? fp : path.resolve(root, fp),
+                    const resolved = path.isAbsolute(fp)
+                      ? fp
+                      : path.resolve(root, fp);
+                    // Keep the FIRST seen content as `originalContent` so a
+                    // file edited several times in one session shows the full
+                    // net diff (before first edit -> after last edit), not just
+                    // the last edit's local diff. Only `newContent` is refreshed
+                    // on subsequent writes.
+                    const existing = sessionChangedFiles.get(resolved);
+                    let originalContent: string | undefined;
+                    if (existing) {
+                      originalContent = existing.originalContent;
+                    } else {
+                      try {
+                        originalContent = await fs.promises.readFile(
+                          resolved,
+                          "utf8",
+                        );
+                      } catch {
+                        originalContent = undefined; // new file
+                      }
+                    }
+                    pendingChangedFile = existing ?? {
+                      filepath: resolved,
+                      originalContent,
+                    };
+                    sessionChangedFiles.set(resolved, pendingChangedFile);
+                    persistSession(sessionId);
+                    console.log(
+                      `[DeepAgent] changedFiles ADD | session=${sessionId} | tool=${name} | raw=${fp} | resolved=${resolved} | isNew=${!existing} | total=${sessionChangedFiles.size}`,
+                    );
+                  } else {
+                    console.log(
+                      `[DeepAgent] changedFiles SKIP (no filepath) | session=${sessionId} | tool=${name} | input=${input.slice(0, 200)}`,
                     );
                   }
                 } catch {
@@ -937,7 +1074,7 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               // updates in place (Kiro's toolCallUpdate semantics) with no
               // markdown-rewrite jitter. The `deepagent-` id prefix prevents
               // Continue's tool loop from running it a second time.
-              if (structured && !existingCardId) {
+              if (structured && !existingCardId && name !== "user_input") {
                 // Kiro: the parent invoke_sub_agent card carries
                 // `_meta.kiro.kind = "agent-subtask"` so the GUI route it to
                 // SubtaskToolCall. Its children (emitted by subagentProducer)
@@ -955,9 +1092,6 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                 });
               }
               let output = "";
-              if (name === "user_input") {
-                beginHitlHeartbeat("user_input");
-              }
               try {
                 // The execute tool's result must reach the GUI as a JSON
                 // envelope ({ output, exitCode }) so the Run Command card shows
@@ -975,8 +1109,25 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                   `[DeepAgent] tool ${name} failed | toolCallId=${structuredToolCallId} | output=${output.slice(0, 500)}`,
                 );
               } finally {
-                if (name === "user_input") {
-                  endHitlHeartbeat("user_input");
+                // user_input heartbeat is owned by the card emitter + settle
+                // hook (it also covers sub-agent user_input, which never
+                // passes through this toolProducer).
+              }
+              // Cache the file's content AFTER the write so the GUI diff has
+              // both sides without relying on git (out-of-workspace files).
+              if (pendingChangedFile && !output.startsWith("error:")) {
+                try {
+                  pendingChangedFile.newContent = await fs.promises.readFile(
+                    pendingChangedFile.filepath,
+                    "utf8",
+                  );
+                  sessionChangedFiles.set(
+                    pendingChangedFile.filepath,
+                    pendingChangedFile,
+                  );
+                  persistSession(sessionId);
+                } catch {
+                  /* write may have been rejected — keep original-only record */
                 }
               }
               toolCount += 1;
@@ -1005,7 +1156,17 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                 });
                 continue;
               }
-              if (structured) {
+              if (structured && name === "user_input") {
+                // Complete the eager question card with the SAME id it was
+                // mounted with, so the GUI flips it to done and shows the
+                // answer (it stops rendering the Submit button).
+                const cardId = userInputCardIds.shift() ?? structuredToolCallId;
+                queue.push({
+                  kind: "toolResult",
+                  toolCallId: cardId,
+                  content: output,
+                });
+              } else if (structured) {
                 // Complete the structured tool call: same toolCallId, so the GUI
                 // updates the existing card's status/output in place (Kiro's
                 // toolCallUpdate semantics) instead of creating a new card.
@@ -1099,23 +1260,30 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               if (_signal?.aborted) break;
               const inputText = formatToolInput(await call.input);
               const childName = await resolveToolName(call as any, inputText);
-              // Stable, unique id: deepagent- prefix keeps Continue's tool loop
-              // from re-executing; parent id in the suffix makes it correlate.
+              // user_input cards are emitted eagerly by the card emitter when
+              // the tool's func runs (i.e. while `call.output` is awaited
+              // below). Its real sub-agent toolCall never reaches the GUI
+              // stream in time, so DON'T build a second card here. After the
+              // output resolves, reuse the eager card's id for the result so
+              // the SAME card closes and shows the answer.
+              const isUserInput = childName === "user_input";
               const childId = `deepagent-sub-${parentCardId}-${call.id ?? uuidv4()}`;
-              queue.push({
-                kind: "toolCall",
-                toolCall: {
-                  id: childId,
-                  type: "function",
-                  function: { name: childName, arguments: inputText },
-                  _meta: {
-                    kiro: {
-                      agentSubtaskId: parentCardId,
-                      toolId: childName,
+              if (!isUserInput) {
+                queue.push({
+                  kind: "toolCall",
+                  toolCall: {
+                    id: childId,
+                    type: "function",
+                    function: { name: childName, arguments: inputText },
+                    _meta: {
+                      kiro: {
+                        agentSubtaskId: parentCardId,
+                        toolId: childName,
+                      },
                     },
                   },
-                },
-              });
+                });
+              }
               let output = "";
               let status = "finished";
               try {
@@ -1127,9 +1295,12 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                   "error: " +
                   (err instanceof Error ? err.message : String(err));
               }
+              const resultId = isUserInput
+                ? (userInputCardIds.shift() ?? childId)
+                : childId;
               queue.push({
                 kind: "toolResult",
-                toolCallId: childId,
+                toolCallId: resultId,
                 content: JSON.stringify({
                   output,
                   status,
@@ -1292,9 +1463,31 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           // yellow pending card visible while asking for permission.
           emitHitlToolCards(payload, `${sessionId ?? "hitl"}-${Date.now()}`);
           beginHitlHeartbeat("approval");
+          // Display-only: attach the REAL absolute path so the approval card
+          // shows which file/dir is actually being authorized (a bare "/"
+          // tells the user nothing). Keep the original `args.path` untouched —
+          // decision handling below records trustedDir in the SAME virtual
+          // representation the tools use, so approval memory keeps matching.
+          const guiPayload = {
+            ...payload,
+            actionRequests: (payload?.actionRequests ?? []).map((a: any) => {
+              const p =
+                a?.args?.file_path ??
+                a?.args?.path ??
+                a?.args?.targetFile ??
+                (Array.isArray(a?.args?.paths) ? a.args.paths[0] : undefined);
+              if (typeof p !== "string") return a;
+              const real = virtualPathToRealPath(p, rootOverride);
+              return real ? { ...a, displayPath: real } : a;
+            }),
+          };
           let decisions: Awaited<ReturnType<typeof requestHitlDecision>>;
           try {
-            decisions = await requestHitlDecision(payload, _signal, sessionId);
+            decisions = await requestHitlDecision(
+              guiPayload,
+              _signal,
+              sessionId,
+            );
           } finally {
             endHitlHeartbeat("approval");
           }
@@ -1400,6 +1593,8 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
       };
     } finally {
       setActiveTurnAbort(undefined);
+      setUserInputCardEmitter(null);
+      setUserInputSettleHook(null);
     }
   };
 

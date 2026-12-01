@@ -273,10 +273,14 @@ export const TabBar = React.forwardRef<HTMLDivElement>((_, ref) => {
     };
   }, [menu]);
 
-  const handleNewTab = async () => {
-    // Save current session before creating new one
+  const handleNewTab = () => {
+    // Save is fire-and-forget, matching handleTabClick. After opening the
+    // gear's full-screen config tab, the shared webviewProtocol pointer is
+    // re-pointed at that panel, so the sidebar's `history/save` / describe
+    // requests never get a response — awaiting them used to hang forever and
+    // `newSession()` / `addTab()` were never reached ("New Session 点了没反应").
     if (hasHistory) {
-      await dispatch(
+      void dispatch(
         saveCurrentSession({ openNewSession: false, generateTitle: true }),
       );
     }

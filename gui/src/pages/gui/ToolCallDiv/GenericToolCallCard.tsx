@@ -101,15 +101,32 @@ export function GenericToolCallCard({
   const inProgress =
     !pendingApproval && isKiroToolInProgress(toolCallState.status);
 
-  const openFile = () => {
-    if (filePath) ideMessenger.post("openFile", { path: filePath });
-  };
-
+  // Clicking the file label (or View diff) opens a diff showing ONLY the slice
+  // this tool call changed — the `oldStr`/`newStr` (or `text`) from its args —
+  // not the whole file. That matches the card's inline diff.
   const viewDiff = () => {
-    if (!detail || detail.kind !== "diff") return;
-    ideMessenger.post("showVirtualFile", {
-      name: `Changes in ${fileName || "file"}`,
-      content: detail.content,
+    if (!filePath) return;
+    const originalContent = firstString(
+      args.oldStr,
+      args.old_string,
+      args.oldText,
+    );
+    const newText = firstString(
+      args.text,
+      args.newStr,
+      args.new_string,
+      args.newText,
+      args.contents,
+      args.content,
+    );
+    console.log(
+      `[GenericToolCall] viewDiff | name=${toolCallState.toolCall.function?.name} | file=${filePath} | argKeys=${Object.keys(args).join(",")} | oldLen=${originalContent?.length ?? -1} | newLen=${newText?.length ?? -1}`,
+    );
+    ideMessenger.post("showEditDiff", {
+      title: `${fileName || "file"} (Agent changes)`,
+      filepath: filePath,
+      originalContent: originalContent ?? "",
+      newContent: newText ?? "",
     });
   };
 
@@ -136,8 +153,8 @@ export function GenericToolCallCard({
           <button
             type="button"
             className="file-label"
-            title={filePath}
-            onClick={openFile}
+            title={`${filePath}\n（点击展示 diff）`}
+            onClick={viewDiff}
           >
             <FileIcon />
             <span className="file-label-name">{fileName}</span>

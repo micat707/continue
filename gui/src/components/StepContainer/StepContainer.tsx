@@ -8,6 +8,7 @@ import { selectUIConfig } from "../../redux/slices/configSlice";
 import { deleteMessage } from "../../redux/slices/sessionSlice";
 import ThinkingBlockPeek from "../mainInput/belowMainInput/ThinkingBlockPeek";
 import StyledMarkdownPreview from "../StyledMarkdownPreview";
+import { SessionChangesSummary } from "../../pages/gui/SessionChangesSummary";
 import ConversationSummary from "./ConversationSummary";
 import ResponseActions from "./ResponseActions";
 import ThinkingIndicator from "./ThinkingIndicator";
@@ -24,6 +25,9 @@ export default function StepContainer(props: StepContainerProps) {
   const [isTruncated, setIsTruncated] = useState(false);
   const isStreaming = useAppSelector(
     (state) => selectActiveSession(state).isStreaming,
+  );
+  const activeSessionId = useAppSelector(
+    (state) => selectActiveSession(state).id,
   );
   const uiConfig = useAppSelector(selectUIConfig);
 
@@ -112,6 +116,12 @@ export default function StepContainer(props: StepContainerProps) {
         )}
         {props.isLast && <ThinkingIndicator historyItem={props.item} />}
       </div>
+
+      {/* Kiro-style: the end-of-answer "file changes" collapsed strip sits
+          directly under the reply text, BEFORE the response action icons. */}
+      {props.isLast && !isStreaming && (
+        <SessionChangesSummary visible sessionKey={activeSessionId ?? ""} />
+      )}
 
       {showResponseActions && (
         <div

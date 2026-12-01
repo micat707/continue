@@ -2627,6 +2627,35 @@ export function getWorkspaceLayout(override?: string): WorkspaceLayout {
   return { mounts, singleRoot: false };
 }
 
+/**
+ * Convert a virtual filesystem path ("/", "/TestA.txt", "/<mount>/a.txt")
+ * into its REAL absolute path for display in the HITL approval card, so the
+ * user can see exactly which file/directory is being authorized.
+ *
+ * Authorization/trustedDir still uses the ORIGINAL virtual path — this is
+ * display-only. Do not feed the result back into the permission engine.
+ */
+export function virtualPathToRealPath(
+  virtualPath: string,
+  override?: string,
+): string | undefined {
+  const raw = (virtualPath ?? "").trim().replace(/\\/g, "/");
+  if (!raw.startsWith("/")) return undefined;
+  const { mounts, singleRoot } = getWorkspaceLayout(override);
+  const first = mounts[0];
+  if (!first) return undefined;
+  const parts = raw.split("/").filter(Boolean);
+  if (singleRoot) {
+    return path.join(first.realPath, ...parts);
+  }
+  const named = mounts.find(
+    (m) => m.name.toLowerCase() === parts[0]?.toLowerCase(),
+  );
+  const target = named ?? first;
+  const rest = named ? parts.slice(1) : parts;
+  return path.join(target.realPath, ...rest);
+}
+
 // Kiro's A4 directory exclusion list (bundle @176926-176955), plus our `tmp`.
 const FOLDED_TREE_DIRS = new Set([
   ".git",
@@ -3046,6 +3075,11 @@ export function buildWorkspaceContext(override?: string): string {
     "to approve it — that approval is automatic on your side and requires no",
     "special handling. NEVER refuse an out-of-workspace path or claim the tools",
     "cannot reach it; just make the tool call.",
+    "",
+    "If the user gives an absolute path (e.g. H:\\TestB.txt), call read_file /",
+    "str_replace / fs_write with that exact path FIRST, without listing the workspace",
+    "or searching by filename. Workspace listing and file_search are ONLY for when",
+    "no path was given. Never say you can only access files under the workspace.",
     "</filesystem_capabilities>",
     "",
     "<temp_files>",
@@ -3198,7 +3232,13 @@ export function createWorkspaceBackend(override?: string) {
 
 /** Normalize a path for approved-set matching: slashes, lowercase, no trailing slash. */
 function normalizeForApproval(p: string): string {
-  return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const n = p.trim().replace(/\\/g, "/").toLowerCase();
+  // A root path is meaningful: "/" is the virtual workspace root and "C:/" a
+  // drive root. Stripping their trailing slash used to yield "" which made
+  // inWorkspaceFolders("/") classify the workspace root as OUTSIDE, so every
+  // `list_directory("/")` popped an approval card.
+  if (/^[a-z]?:\/?$/.test(n)) return n;
+  return n.replace(/\/+$/, "");
 }
 
 /**

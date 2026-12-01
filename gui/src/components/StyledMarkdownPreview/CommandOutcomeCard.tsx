@@ -1,5 +1,18 @@
-import { useMemo, useRef, useState, useEffect, useContext } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  useEffect,
+  useContext,
+  useSyncExternalStore,
+} from "react";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
+import { useAppSelector } from "../../redux/hooks";
+import { selectActiveSession } from "../../redux/slices/sessionSlice";
+import {
+  getHitlApprovals,
+  subscribeHitlApprovals,
+} from "../../util/hitlPendingStore";
 import {
   getExecuteBuffer,
   getExecuteDone,
@@ -61,6 +74,30 @@ export function CommandOutcomeCard({ payload }: CommandOutcomeCardProps) {
   const ideMessenger = useContext(IdeMessengerContext);
   const data = useMemo(() => parsePayload(payload.trim()), [payload]);
 
+  // While the command is parked on an approval card, expand this tool card so
+  // the user can see the command/output it is about to authorize. Only the
+  // matching command in the SAME session triggers it; normal cards stay folded.
+  const approvals = useSyncExternalStore(
+    subscribeHitlApprovals,
+    getHitlApprovals,
+    getHitlApprovals,
+  );
+  const activeSessionId = useAppSelector((s) => s.session.activeSessionId);
+  const command = data?.command;
+  const awaitingApproval = Object.values(approvals).some(
+    (a) =>
+      a.sessionId === activeSessionId &&
+      a.actions.some(
+        (act) =>
+          ["execute", "execute_pwsh", "execute_bash"].includes(
+            act.name ?? "",
+          ) && act.args?.command === command,
+      ),
+  );
+  useEffect(() => {
+    if (awaitingApproval) setExpanded(true);
+  }, [awaitingApproval]);
+
   const scrollRef = useRef<HTMLPreElement>(null);
   // A running card's content comes from the per-run progress store (keyed by
   // runId) — the accumulated full output plus the completion state — not from
@@ -112,7 +149,7 @@ export function CommandOutcomeCard({ payload }: CommandOutcomeCardProps) {
     return <pre className="whitespace-pre-wrap text-xs">{payload}</pre>;
   }
 
-  const { command, output, cwd } = data;
+  const { output, cwd } = data;
   // For a live (running) card we render from the accumulated buffer; otherwise
   // from the static markdown payload. `effectiveRunning` is false once the
   // completion event has flipped the live card in place.

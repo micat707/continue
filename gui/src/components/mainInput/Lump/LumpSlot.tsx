@@ -59,10 +59,12 @@ export function LumpSlot({ children }: { children: ReactNode }) {
   // a ref so the high-water logic always sees the current value.
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const lastCommittedRef = useRef<number | undefined>(undefined);
 
   // Session switch: drop the reservation; the observer re-measures on the
   // next content render.
   useEffect(() => {
+    lastCommittedRef.current = undefined;
     setReserved(undefined);
   }, [sessionId]);
 
@@ -71,22 +73,32 @@ export function LumpSlot({ children }: { children: ReactNode }) {
     if (!el) {
       return;
     }
+    // The observed element lives INSIDE the slot whose min-height we set, and
+    // that min-height has a 0.25s CSS transition. Naively calling setReserved
+    // on every observer tick therefore feeds the transition's intermediate
+    // heights back into min-height → `ResizeObserver loop ... undelivered`
+    // thousands of times per session. Coalesce to one rAF per frame and only
+    // commit when the rounded value actually changes.
+    let frame = 0;
     const update = () => {
-      const height = Math.ceil(el.getBoundingClientRect().height);
-      setReserved((prev) => {
-        if (height > 0) {
-          return height;
-        }
-        // Content emptied (e.g. the streaming bar unmounted while the floating
-        // review card shows): keep the high-water reservation while the turn
-        // is still busy so the composer height never changes mid-turn.
-        return busyRef.current ? prev : undefined;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const height = Math.ceil(el.getBoundingClientRect().height);
+        const last = lastCommittedRef.current;
+        const next = height > 0 ? height : busyRef.current ? last : undefined;
+        if (next === last) return;
+        lastCommittedRef.current = next;
+        setReserved(next);
       });
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
 
   return (

@@ -10,6 +10,10 @@ import React, {
 } from "react";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { setMainEditorContentTrigger } from "../../../redux/slices/sessionSlice";
+import {
+  getMainInputDraft,
+  setMainInputDraft,
+} from "../../../util/mainInputDraftStore";
 import { useMainEditorWebviewListeners } from "./useMainEditorWebviewListeners";
 
 /**
@@ -54,6 +58,38 @@ export const MainEditorProvider: React.FC<{ children: React.ReactNode }> = ({
   const historyLength = useAppSelector(
     (store) => selectActiveSession(store).history.length,
   );
+  const activeSessionId = useAppSelector(
+    (store) => store.session.activeSessionId,
+  );
+
+  // Save the live editor document into the ACTIVE session's draft. Guard with
+  // a flag so the programmatic setContent done on tab switch (below) is not
+  // written back into the wrong session.
+  const restoringRef = useRef(false);
+  useEffect(() => {
+    if (!mainEditor) return;
+    const onUpdate = () => {
+      if (restoringRef.current) return;
+      setMainInputDraft(activeSessionId, mainEditor.getJSON());
+    };
+    mainEditor.on("update", onUpdate);
+    return () => {
+      mainEditor.off("update", onUpdate);
+    };
+  }, [mainEditor, activeSessionId]);
+
+  // On tab switch, restore the target session's draft into the one global
+  // editor instance; an empty draft means clear (no leak from the old tab).
+  useEffect(() => {
+    if (!mainEditor) return;
+    const draft = getMainInputDraft(activeSessionId);
+    restoringRef.current = true;
+    try {
+      mainEditor.commands.setContent(draft ?? { type: "doc", content: [] });
+    } finally {
+      restoringRef.current = false;
+    }
+  }, [mainEditor, activeSessionId]);
 
   // Listen for changes to mainEditorContentTrigger in Redux
   const mainEditorContentTrigger = useAppSelector(

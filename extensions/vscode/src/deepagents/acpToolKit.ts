@@ -33,9 +33,11 @@ import {
 } from "./kiroExtraTools";
 import {
   USER_INPUT_DESCRIPTION,
+  USER_INPUT_MALFORMED_MESSAGE,
   userInputSchema,
   requestUserInput,
   formatUserInputResult,
+  normalizeUserInput,
 } from "./userInputTool";
 import type { ContinueConfig } from "core";
 import { buildMcpLangChainTools } from "./toolAdapter";
@@ -69,12 +71,17 @@ export function createDeepAgentTools(
     description: USER_INPUT_DESCRIPTION,
     schema: userInputSchema,
     func: async (input: z.infer<typeof userInputSchema>) => {
+      // Coerce a bare multi-question `question` into a renderable card, and
+      // return a soft ToolMessage on truly malformed input instead of throwing
+      // (a throw here used to surface as "DeepAgent interrupted").
+      const normalized = normalizeUserInput(input);
+      if (!normalized) return USER_INPUT_MALFORMED_MESSAGE;
       const answer = await requestUserInput(
-        input,
+        normalized,
         options.sessionId,
         getActiveTurnAbort(),
       );
-      return formatUserInputResult(input, answer);
+      return formatUserInputResult(normalized, answer);
     },
   });
 

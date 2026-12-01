@@ -65,6 +65,7 @@ export const USER_INPUT_DESCRIPTION = [
   "    * Question Formatting:*",
   "- Format your questions using markdown bold syntax (**question text**) to make them stand out to the user",
   "- This helps users quickly identify what you're asking them",
+  "- CRITICAL: the interactive card can only render choices from `questions` or `options`. If you need several answers (e.g. a numbered list of '?'), you MUST use the `questions` array — one item per question, each with its own `options`. NEVER put multiple questions into a single `question` string without `options`.",
   "    ",
   "    * Options Support:*",
   "- You can optionally provide predefined choices using the 'options' parameter",
@@ -151,6 +152,39 @@ const pending = new Map<string, Pending>();
 let protocol: VsCodeWebviewProtocol | null = null;
 
 /**
+ * Kiro `handleUserInputAction` emits a synthetic `tool_call` sessionUpdate
+ * BEFORE asking the user, so the GUI always has a toolCallState to mount the
+ * question card on. Our `user_input` can run inside a sub-agent, where the real
+ * toolCall chunk never reaches the GUI stream (subagentProducer runs after
+ * toolProducer, which is blocked waiting for this tool's output) — the card
+ * would never mount and the turn hangs until the 180s watchdog aborts it.
+ *
+ * The active DeepAgent turn registers an emitter here; requestUserInput calls
+ * it first to push that synthetic card. This is a no-op outside DeepAgent
+ * turns (ChatPanel, tests), where the normal toolCall stream already mounts it.
+ */
+export type UserInputCardEmitter = (info: {
+  requestId: string;
+  input: z.infer<typeof userInputSchema>;
+}) => void;
+let cardEmitter: UserInputCardEmitter | null = null;
+
+export function setUserInputCardEmitter(
+  emitter: UserInputCardEmitter | null,
+): void {
+  cardEmitter = emitter;
+}
+
+/** Notified when a question settles (answer / skip / abort), so the DeepAgent
+ * turn can stop the keep-alive heartbeat it started when emitting the card. */
+let settleHook: ((requestId: string) => void) | null = null;
+export function setUserInputSettleHook(
+  hook: ((requestId: string) => void) | null,
+): void {
+  settleHook = hook;
+}
+
+/**
  * Mirrors Kiro's "next-phase" fallback: if the question can never reach the
  * user (no webview or send failure), advance the agent instead of leaving the
  * run stalled forever. formatUserInputResult maps `skipped` to Kiro's exact
@@ -170,6 +204,11 @@ function settlePending(
   const p = pending.get(requestId);
   if (!p) return;
   pending.delete(requestId);
+  try {
+    settleHook?.(requestId);
+  } catch {
+    /* hook is best-effort bookkeeping (heartbeat stop) */
+  }
   if ("resolve" in outcome) p.resolve(outcome.resolve);
   else p.reject(outcome.reject);
 }
@@ -177,6 +216,58 @@ function settlePending(
 export function setUserInputProtocol(p: VsCodeWebviewProtocol): void {
   protocol = p;
 }
+
+/**
+ * Some models (notably Qwen3-Coder) call user_input with only a long
+ * `question` containing several `？` items and no `options`/`questions`.
+ * The interactive card cannot render that shape. Rather than throwing (which
+ * escalates to a "DeepAgent interrupted" message and ends the turn), coerce it
+ * into a multi-question card with generic answers so the user can reply.
+ * Returns null only when there is genuinely nothing to ask.
+ */
+export function normalizeUserInput(
+  input: z.infer<typeof userInputSchema>,
+): z.infer<typeof userInputSchema> | null {
+  const hasQuestions =
+    Array.isArray(input.questions) && input.questions.length > 0;
+  if (hasQuestions || input.options?.length) return input;
+
+  const raw = (input.question ?? "").trim();
+  if (!raw) return null;
+
+  // Split a numbered / newline / full-width-？ list into individual questions.
+  const parts = raw
+    .split(/\n+|(?<=[？?])\s*(?=\d+[.、)])/)
+    .map((s) =>
+      s
+        .replace(/^\s*\d+\s*[.、)]\s*/, "")
+        .replace(/^\s*[-*]\s*/, "")
+        .trim(),
+    )
+    .filter((s) => s.length > 0);
+
+  const items = (parts.length > 1 ? parts : [raw])
+    .filter((s) => s.length > 0)
+    .slice(0, 8)
+    .map((q) => ({
+      question: `**${q.replace(/^\*\*|\*\*$/g, "")}**`,
+      options: ["我来一起说明", "我来分别说明", "跳过此问题"],
+    }));
+
+  return {
+    question: input.question,
+    questions: items,
+    reason: input.reason,
+    metadata: input.metadata,
+  };
+}
+
+/** Soft error text (returned as a ToolMessage, never thrown) for a malformed
+ * call that could not be normalized — lets the model retry without aborting. */
+export const USER_INPUT_MALFORMED_MESSAGE =
+  "user_input had no 'questions'/'options' and the question text was empty. " +
+  "Call user_input again with either `questions` ([{question, options}]) or " +
+  "2-5 `options` that fit the question.";
 
 /** Ask the GUI to render the question inline and wait for the user's answer. */
 export function requestUserInput(
@@ -212,9 +303,10 @@ export function requestUserInput(
     if (signal) {
       const onAbort = () => {
         if (!pending.has(requestId)) return;
-        settlePending(requestId, {
-          reject: new Error("chat turn aborted while waiting for user input"),
-        });
+        // Kiro `tryCancel()` on abort: unblock the waiting question as a
+        // next-phase skip so the agent loop can unwind instead of hanging on
+        // a rejected tool call after the user pressed Stop.
+        settlePending(requestId, { resolve: NEXT_PHASE_ANSWER });
       };
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
@@ -259,6 +351,10 @@ export function requestUserInput(
       (normalizedQuestions ? ` questions=${normalizedQuestions.length}` : ""),
     input.question.slice(0, 200),
   );
+  // Kiro `handleUserInputAction`: emit the tool_call card FIRST, then ask.
+  // Without this, a sub-agent's user_input has no chunk to mount the card on
+  // and the question message lands in the GUI with no listener to render it.
+  cardEmitter?.({ requestId, input });
   void protocol
     .request("userInputRequested", {
       requestId,

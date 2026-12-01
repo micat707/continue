@@ -1,11 +1,18 @@
 import { selectActiveSession } from "../../../../redux/slices/sessionSlice";
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef, useSyncExternalStore } from "react";
 import { IdeMessengerContext } from "../../../../context/IdeMessenger";
 import { useWebviewListener } from "../../../../hooks/useWebviewListener";
 import { useAppSelector } from "../../../../redux/hooks";
 import {
+  addHitlApproval,
   clearHitlPending,
+  getHitlApprovals,
+  getHitlConfirming,
   markHitlPending,
+  removeHitlApproval,
+  setHitlConfirming,
+  subscribeHitlApprovals,
+  type HitlPendingAction,
 } from "../../../../util/hitlPendingStore";
 import type { ReviewChangeItem } from "./ReviewChangesCard";
 import type {
@@ -26,18 +33,16 @@ export interface HitlDecision {
   trustedDir?: string;
 }
 
-interface PendingAction {
-  name?: string;
-  args?: Record<string, unknown>;
-}
+type PendingAction = HitlPendingAction;
 
-interface PendingConfirmation {
+type PendingConfirmation = {
   requestId: string;
   actions: PendingAction[];
   idx: number;
   toolName: string;
   path: string;
-}
+  displayPath?: string;
+};
 
 /**
  * Present the pending tool call as a FILE-ACCESS permission request, not a
@@ -84,14 +89,6 @@ function describePermission(
  * Designed to be mounted once (in LumpToolbar); it returns `active` so the
  * caller can render the ReviewChangesCard inside the Lump toolbar ladder.
  */
-interface PendingApproval {
-  requestId: string;
-  /** The chat session that was active when the interrupt arrived. */
-  sessionId: string | undefined;
-  items: ReviewChangeItem[];
-  actions: PendingAction[];
-}
-
 export function useDeepAgentHitl() {
   const ideMessenger = useContext(IdeMessengerContext);
   const currentSessionId = useAppSelector(
@@ -103,13 +100,18 @@ export function useDeepAgentHitl() {
   const currentSessionIdRef = useRef(currentSessionId);
   currentSessionIdRef.current = currentSessionId;
 
-  // Keyed by requestId, so two sessions paused on approvals do not clobber each
-  // other, and a decision is always routed back to its own request.
-  const [pending, setPending] = useState<Record<string, PendingApproval>>({});
-  // After a path-bearing Accept, Kiro enters a `confirm` stage: choose the
-  // trusted path pattern and the scope before actually sending the decision.
-  const [confirming, setConfirming] = useState<PendingConfirmation | null>(
-    null,
+  // Approval state lives in a module-level store (Kiro-style), not React state:
+  // opening Settings navigates away and unmounts this hook, but the pending
+  // approval — and the extension-side agent waiting on it — must survive.
+  const pending = useSyncExternalStore(
+    subscribeHitlApprovals,
+    getHitlApprovals,
+    getHitlApprovals,
+  );
+  const confirming = useSyncExternalStore(
+    subscribeHitlApprovals,
+    getHitlConfirming,
+    getHitlConfirming,
   );
 
   useWebviewListener("deepAgentInterrupt", async (payload: any) => {
@@ -181,10 +183,11 @@ export function useDeepAgentHitl() {
         (Array.isArray(a.args?.paths) ? a.args.paths[0] : undefined);
       const perm = describePermission(String(a.name ?? ""));
       const label = perm?.verb ?? a.name ?? "tool";
+      const displayP = a.displayPath ?? p;
       return {
         id: String(i),
         label,
-        filename: typeof p === "string" ? p : undefined,
+        filename: typeof displayP === "string" ? displayP : undefined,
         description: perm
           ? perm.scope === "read"
             ? "批准后将选择授权目录及生效范围；读取授权不会自动放开写入"
@@ -192,12 +195,13 @@ export function useDeepAgentHitl() {
           : undefined,
         onAccept: () => {
           if (perm && typeof p === "string") {
-            setConfirming({
+            setHitlConfirming({
               requestId,
               actions,
               idx: i,
               toolName: String(a.name ?? ""),
               path: p,
+              displayPath: typeof displayP === "string" ? displayP : undefined,
             });
             return;
           }
@@ -207,10 +211,12 @@ export function useDeepAgentHitl() {
       };
     });
 
-    setPending((prev) => ({
-      ...prev,
-      [requestId]: { requestId, sessionId: ownerSessionId, items, actions },
-    }));
+    addHitlApproval({
+      requestId,
+      sessionId: ownerSessionId,
+      items,
+      actions,
+    });
 
     // Single file-access action: skip the plain Approve/Reject card entirely
     // and open the Kiro-style panel directly, defaulting to "This session".
@@ -225,17 +231,19 @@ export function useDeepAgentHitl() {
         (Array.isArray(a.args?.paths) ? a.args.paths[0] : undefined);
       const perm = describePermission(String(a.name ?? ""));
       if (perm && typeof p === "string") {
-        setConfirming({
+        const displayP = a.displayPath ?? p;
+        setHitlConfirming({
           requestId,
           actions,
           idx: 0,
           toolName: String(a.name ?? ""),
           path: p,
+          displayPath: typeof displayP === "string" ? displayP : undefined,
         });
         return;
       }
     }
-    setConfirming(null);
+    setHitlConfirming(null);
   });
 
   const send = (requestId: string, decisions: HitlDecision[]) => {
@@ -249,11 +257,8 @@ export function useDeepAgentHitl() {
       sessionId: owner,
       decisions,
     });
-    setPending((prev) => {
-      const next = { ...prev };
-      delete next[requestId];
-      return next;
-    });
+    removeHitlApproval(requestId);
+    setHitlConfirming(null);
   };
 
   // Decisions must be a full parallel array to the interrupt's actionRequests
@@ -290,7 +295,6 @@ export function useDeepAgentHitl() {
           : { id: String(i), type: "reject" as const },
       ),
     );
-    setConfirming(null);
   };
 
   const bulk = (
@@ -317,8 +321,9 @@ export function useDeepAgentHitl() {
       ? {
           toolName: confirming.toolName,
           path: confirming.path,
+          displayPath: confirming.displayPath,
           onConfirm: confirmPermission,
-          onCancel: () => setConfirming(null),
+          onCancel: () => setHitlConfirming(null),
         }
       : undefined;
 

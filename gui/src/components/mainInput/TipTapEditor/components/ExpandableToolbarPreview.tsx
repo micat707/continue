@@ -138,16 +138,41 @@ export function ExpandableToolbarPreview(props: ExpandableToolbarPreviewProps) {
   useEffect(() => {
     if (!contentElement) return;
 
-    const resizeObserver = new ResizeObserver(() => {
-      setContentDims({
-        width: contentElement.scrollWidth,
-        height: contentElement.scrollHeight,
+    // `ScrollableContent`'s padding-bottom is driven by `contentDims.height`
+    // (via shouldShowChevron). scrollHeight INCLUDES that padding, so measuring
+    // scrollHeight here creates a feedback loop: height<=100 -> padding 0 ->
+    // resize -> height>100 -> padding 24 -> resize -> ... which fires thousands
+    // of "ResizeObserver loop completed with undelivered notifications" and can
+    // peg the webview main thread (blocking shutdown). Measure the CONTENT box
+    // (clientHeight excludes padding), coalesce to one frame, and only commit
+    // when a rounded value actually changes so a same-size resize is a no-op.
+    let frame = 0;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const width = contentElement.clientWidth;
+        // Sum the children's boxes instead of scrollHeight: scrollHeight includes
+        // the element's own padding-bottom, which is what we toggle. Children
+        // are unaffected by that padding, so this measurement cannot oscillate.
+        let height = 0;
+        for (const child of Array.from(contentElement.children)) {
+          height += (child as HTMLElement).getBoundingClientRect().height;
+        }
+        setContentDims((prev) =>
+          prev.width === width && prev.height === height
+            ? prev
+            : { width, height },
+        );
       });
-    });
+    };
 
+    const resizeObserver = new ResizeObserver(update);
     resizeObserver.observe(contentElement);
+    update();
 
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       resizeObserver.disconnect();
     };
   }, [contentElement]);

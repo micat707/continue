@@ -81,10 +81,30 @@ export function setSyncedToolSettings(
 export function getGuiPolicyLayer(): PermissionConfig {
   const trustRules: Array<{ tool: string; action: PermissionAction }> = [];
   const untrustRules: Array<{ tool: string; action: PermissionAction }> = [];
+  // Work-space file I/O is allow by default in `.king/settings.json`. The GUI
+  // default policy for every tool is `allowedWithPermission` (= ask); emitting
+  // that `ask` into trustRules would override the allow and make every in-work-
+  // space write require approval. For file READ/WRITE tools, skip the GUI
+  // `ask` so the persisted policy decides. `deny` (disabled) is still honored.
+  const fileIoTools = new Set([
+    "read_file",
+    "read_files",
+    "fs_write",
+    "fs_append",
+    "append_lines",
+    "str_replace",
+    "list_directory",
+    "file_search",
+    "grep_search",
+  ]);
   for (const [guiName, policy] of Object.entries(syncedToolSettings)) {
     const deepAgentName = GUI_TO_DEEPAGENT_TOOL[guiName];
     if (!deepAgentName) continue;
     const action = policyToAction(policy);
+    if (fileIoTools.has(deepAgentName) && action === "ask") {
+      // Let the `.king/settings.json` layer decide for in-workspace I/O.
+      continue;
+    }
     trustRules.push({ tool: deepAgentName, action });
     // Outside a trusted dir, never auto-allow a GUI "allow": downgrade to ask.
     // (The engine already enforces this red line; we mirror it here so the

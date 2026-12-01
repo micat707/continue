@@ -48,10 +48,19 @@ export const DEFAULT_PERMISSION_CONFIG: PermissionConfig = {
     { tool: "fs_write", action: "allow" },
     { tool: "append_lines", action: "allow" },
     { tool: "str_replace", action: "allow" },
+    // GUI-facing names shown in the permissions page: default to no-approval
+    // for reads/writes inside the workspace (outside stays `ask` via the hard
+    // red line below, so this never opens up files outside the workspace).
+    { tool: "write_file", action: "allow" },
+    { tool: "edit_file", action: "allow" },
     { tool: "delete_file", action: "ask" },
+    { tool: "delete", action: "ask" },
     { tool: "list_directory", action: "allow" },
+    { tool: "ls", action: "allow" },
     { tool: "file_search", action: "allow" },
+    { tool: "glob", action: "allow" },
     { tool: "grep_search", action: "allow" },
+    { tool: "grep", action: "allow" },
   ],
   untrustRules: [
     { tool: "read_file", action: "ask" },
@@ -59,10 +68,16 @@ export const DEFAULT_PERMISSION_CONFIG: PermissionConfig = {
     { tool: "fs_write", action: "ask" },
     { tool: "append_lines", action: "ask" },
     { tool: "str_replace", action: "ask" },
+    { tool: "write_file", action: "ask" },
+    { tool: "edit_file", action: "ask" },
     { tool: "delete_file", action: "deny" },
+    { tool: "delete", action: "deny" },
     { tool: "list_directory", action: "ask" },
+    { tool: "ls", action: "ask" },
     { tool: "file_search", action: "ask" },
+    { tool: "glob", action: "ask" },
     { tool: "grep_search", action: "ask" },
+    { tool: "grep", action: "ask" },
   ],
   executeAllowlist: [],
 };
@@ -74,6 +89,11 @@ const FILE_TOOLS = new Set([
   "append_lines",
   "str_replace",
   "delete_file",
+  // GUI-facing display names (permissions page / Tools page). Without these,
+  // an outside-scope allow could slip past the red line in resolveAction().
+  "write_file",
+  "edit_file",
+  "delete",
 ]);
 
 /**
