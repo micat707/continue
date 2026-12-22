@@ -179,3 +179,7 @@ keys
 .copy-status
 .copy-log
 
+# skill 元数据/变更日志（非代码，本地生成）
+skills/cn-check/.meta/
+skills/cn-check/CHANGELOG.md
+
