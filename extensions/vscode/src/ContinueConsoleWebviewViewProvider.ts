@@ -158,8 +158,8 @@ export class ContinueConsoleWebviewViewProvider
     const inDevelopmentMode =
       context?.extensionMode === vscode.ExtensionMode.Development;
     if (inDevelopmentMode) {
-      scriptUri = "http://localhost:5173/src/console.tsx";
-      styleMainUri = "http://localhost:5173/src/indexConsole.css";
+      scriptUri = "http://127.0.0.1:5173/src/console.tsx";
+      styleMainUri = "http://127.0.0.1:5173/src/indexConsole.css";
     } else {
       scriptUri = panel.webview
         .asWebviewUri(
@@ -206,7 +206,7 @@ export class ContinueConsoleWebviewViewProvider
         ${
           inDevelopmentMode
             ? `<script type="module">
-          import RefreshRuntime from "http://localhost:5173/@react-refresh"
+          import RefreshRuntime from "http://127.0.0.1:5173/@react-refresh"
           RefreshRuntime.injectIntoGlobalHook(window)
           window.$RefreshReg$ = () => {}
           window.$RefreshSig$ = () => (type) => type

@@ -28,6 +28,7 @@ import StepContainer from "../../components/StepContainer";
 import LazyMessageItem from "./LazyMessageItem";
 import { MessageFooter } from "./MessageFooter";
 import { TabBar } from "../../components/TabBar/TabBar";
+import { SessionListPanel } from "../../components/TabBar/SessionListPanel";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
 import { tabPerf, tabPerfEnd } from "../../util/tabPerf";
 import { useWebviewListener } from "../../hooks/useWebviewListener";
@@ -267,19 +268,12 @@ export function Chat() {
 
   useAutoScroll(stepsDivRef, history, isStreaming, activeSessionId);
 
-  const hasHistory = history.length > 0;
-  const [isSessionSettling, setIsSessionSettling] = useState(true);
+  const [showSessionList, setShowSessionList] = useState(false);
+  // A tab switch (or a session chosen from the list) dismisses the panel, so
+  // the chat is what you land on — matching Kiro's transient session view.
   useEffect(() => {
-    setIsSessionSettling(true);
-    // Empty session: keep the Loading surface only briefly.
-    const timer = window.setTimeout(() => setIsSessionSettling(false), 1200);
-    return () => window.clearTimeout(timer);
+    setShowSessionList(false);
   }, [activeSessionId]);
-  useEffect(() => {
-    if (!hasHistory) return;
-    const timer = window.setTimeout(() => setIsSessionSettling(false), 800);
-    return () => window.clearTimeout(timer);
-  }, [activeSessionId, hasHistory]);
 
   // Mark the moment React commits this session's tree to the DOM.
   useLayoutEffect(() => {
@@ -667,28 +661,24 @@ export function Chat() {
   );
 
   const showScrollbar = showChatScrollbar ?? window.innerHeight > 5000;
-  const settlingChat = isSessionSettling;
 
   return (
     <>
-      {!!showSessionTabs && !isInEdit && <TabBar ref={tabsRef} />}
+      {!!showSessionTabs && !isInEdit && (
+        <TabBar
+          ref={tabsRef}
+          onSessionList={() => setShowSessionList((open) => !open)}
+        />
+      )}
+      {showSessionList && (
+        <SessionListPanel onClose={() => setShowSessionList(false)} />
+      )}
       {widget}
 
       <StepsDiv
         ref={stepsDivRef}
-        className={`kiro-chat-scroll pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll ${settlingChat ? "kiro-chat-scroll--settling" : ""}`}
-        aria-busy={settlingChat}
+        className={`kiro-chat-scroll pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll`}
       >
-        <div
-          className="kiro-session-loading-overlay"
-          data-visible={settlingChat ? "true" : "false"}
-          role={settlingChat ? "status" : undefined}
-          aria-hidden={settlingChat ? undefined : true}
-          aria-live="polite"
-        >
-          <div className="kiro-session-loading-spinner" />
-          <span>Loading</span>
-        </div>
         <DeprecationBanner dismissable={true} />
         {highlights}
         {history

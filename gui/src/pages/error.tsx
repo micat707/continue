@@ -7,6 +7,7 @@ import { Button, SecondaryButton } from "../components";
 import { GithubIcon } from "../components/svg/GithubIcon";
 import { IdeMessengerContext } from "../context/IdeMessenger";
 import { newSession } from "../redux/slices/sessionSlice";
+import { workspacePersistKey } from "../redux/store";
 
 const ErrorPage: React.FC = () => {
   const error: any = useRouteError();
@@ -41,6 +42,7 @@ const ErrorPage: React.FC = () => {
         className="flex flex-row items-center gap-2"
         onClick={() => {
           dispatch(newSession());
+          localStorage.removeItem(`persist:${workspacePersistKey}`);
           localStorage.removeItem("persist:root");
           localStorage.removeItem("inputHistory_chat");
           // localStorage.removeItem("showTutorialCard");

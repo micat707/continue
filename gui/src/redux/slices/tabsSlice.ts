@@ -5,6 +5,9 @@ export interface Tab {
   title: string;
   isActive: boolean;
   sessionId?: string;
+  /** Open time (epoch ms). Mirrors Kiro's `tab.openedAt` so the session list
+   * can show a timestamp for tabs whose session was never written to disk. */
+  openedAt?: number;
 }
 
 interface TabsState {

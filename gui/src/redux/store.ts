@@ -144,9 +144,47 @@ const migrations: MigrationManifest = {
   },
 };
 
+/**
+ * Kiro keeps session panels in VS Code `workspaceState` (per-workspace). Webview
+ * localStorage is shared across workspaces, so use a workspace-scoped redux-
+ * persist key to prevent one workspace restoring another's sessions/tabs.
+ * `window.workspacePaths` is injected synchronously in the webview HTML before
+ * this bundle runs (see ContinueGUIWebviewViewProvider), so it is available at
+ * module load time.
+ */
+function hashString(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  }
+  return h.toString(36);
+}
+
+export function getWorkspacePersistKey(): string {
+  const paths = ((window as any).workspacePaths ?? []) as string[];
+  const id = [...paths].sort().join("|");
+  return id ? `root_ws_${hashString(id)}` : "root_ws_none";
+}
+
+export const workspacePersistKey = getWorkspacePersistKey();
+
+// One-time migration: seed this workspace's key from the legacy global
+// `persist:root` so existing chats/tabs are not lost on the first run after
+// this change. Each workspace gets its own copy and then evolves independently.
+try {
+  const legacyKey = "persist:root";
+  const scopedKey = `persist:${workspacePersistKey}`;
+  const legacy = localStorage.getItem(legacyKey);
+  if (legacy && !localStorage.getItem(scopedKey)) {
+    localStorage.setItem(scopedKey, legacy);
+  }
+} catch {
+  // localStorage may be unavailable in some webview contexts; ignore.
+}
+
 const persistConfig = {
   version: 2,
-  key: "root",
+  key: workspacePersistKey,
   storage,
   transforms: [...saveSubsetFilters, sessionAborterTransform as any],
   stateReconciler: autoMergeLevel2,

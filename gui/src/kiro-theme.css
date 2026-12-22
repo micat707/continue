@@ -2677,3 +2677,262 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
     var(--vscode-foreground, #ffffff)
   );
 }
+
+/* ============================================================================
+ * Kiro chat layout/style alignment (phase 2 — key styles).
+ *
+ * Reference (CDP, Kiro 1920x1040, chat webview 562x983):
+ *   .session-manager-header     0-35    h=35   bg=#28242e  borderB 1px #4a464f
+ *   .session-view-timeline      64-845  h=781  font 13px / line-height 19.5px
+ *   .session-view-input         845-983 h=139  bg=#211d25  padding 8px
+ *   .chat-input-wrapper         901-975 h=75   bg=#28242e  border 1px #4a464f radius 6px
+ *   .session-manager-actions    48x34   two 20x20 icon buttons (codicon-add,
+ *                               codicon-list-unordered), color #c1bec6
+ *
+ * We intentionally KEEP the 160px dynamic bottom reserve on `.kiro-chat-scroll`
+ * (useAutoScroll.ts RESERVE_PX=140 + SAFE_GAP_PX=20): it is functional — it keeps
+ * the floating tool/review cards from covering the newest message. Kiro has a
+ * static composer with no such cards, so it needs no reserve.
+ * ==========================================================================*/
+
+/* Header: match Kiro's 35px tall bar with a subtle bottom border. */
+.kiro-session-header {
+  height: 35px !important;
+  min-height: 35px !important;
+  margin-top: 0 !important;
+  background: var(--vscode-titleBar-activeBackground, #28242e) !important;
+  border-bottom: 1px solid var(--vscode-panel-border, #4a464f) !important;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 19.5px;
+}
+
+/* Input area: Kiro wraps the composer in an 8px-padded region on the panel
+ * background with a hairline top border. Keep the composer itself opaque. */
+.kiro-chat-input {
+  padding: 8px !important;
+  box-sizing: border-box;
+  border-top: 1px solid var(--vscode-panel-border, transparent) !important;
+}
+
+/* Message text: Kiro uses 13px with 1.5 line-height (19.5px). */
+.kiro-chat-scroll,
+.kiro-chat-scroll .thread-message,
+.kiro-chat-scroll .kiro-user-row,
+.kiro-chat-scroll .kiro-user-bubble {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Kiro's .session-manager-header is NOT itself scrollable: it is a flex row of
+ * [ <TabBar/> (its own .tab-bar-scroll-container) , .session-manager-actions ].
+ * The actions are a fixed-size sibling, never sticky-overlaid on the tabs.
+ * Mirror that structure so the newest tab is no longer clipped behind + / ≡. */
+.kiro-session-header {
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+}
+
+/* Kiro's .tab-bar-scroll-container: relative wrapper that holds both the
+ * scrolling .tab-bar and the absolutely-positioned custom scrollbar track. */
+.kiro-tab-scroll-container {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  height: 34px !important;
+  position: relative !important;
+  display: flex !important;
+}
+/* The tab strip owns horizontal scrolling (Kiro's .tab-bar). Hidden native
+ * scrollbar — Kiro uses its own thin custom track instead. */
+.kiro-tab-scroll {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  height: 34px !important;
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: stretch !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+}
+.kiro-tab-scroll::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* Kiro's custom tab scrollbar: 3px track pinned to the bottom of the strip,
+ * thumb width = clientWidth/scrollWidth, positioned via transform translateX.
+ * Verbatim Kiro CSS: track opacity:0 by default, fades in on container hover,
+ * and grows to 6px when the track itself is hovered. */
+.kiro-tab-scrollbar-track {
+  position: absolute !important;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  z-index: 11;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    height 0.15s;
+  cursor: default;
+  background: transparent;
+}
+.kiro-tab-scroll-container:hover .kiro-tab-scrollbar-track {
+  opacity: 1;
+}
+.kiro-tab-scrollbar-track:hover {
+  height: 6px;
+}
+.kiro-tab-scrollbar-thumb {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 100%;
+  width: 20px;
+  border-radius: 3px;
+  background-color: var(
+    --vscode-scrollbarSlider-background,
+    rgba(121, 121, 121, 0.4)
+  );
+  cursor: pointer;
+  will-change: transform;
+}
+.kiro-tab-scrollbar-thumb:hover {
+  background-color: var(
+    --vscode-scrollbarSlider-hoverBackground,
+    rgba(100, 100, 100, 0.7)
+  );
+}
+.kiro-tab-scrollbar-thumb.kiro-tab-thumb--active {
+  background-color: var(
+    --vscode-scrollbarSlider-activeBackground,
+    rgba(0, 0, 0, 0.6)
+  );
+}
+
+/* Tab buttons fill the 34px strip with a fixed readable width. Kiro's
+ * .tab-bar-item is 35px tall; our Tab styled component was 25px. The 1px right
+ * separator uses the same panel-border var Kiro uses (#4a464f). */
+.kiro-tab-scroll > [class*="sc-"] {
+  height: 34px !important;
+  min-width: 130px !important;
+  flex: 0 0 auto !important;
+  border-right: 1px solid var(--vscode-panel-border, #4a464f) !important;
+}
+
+/* Fixed 48px actions sibling — the key difference from the old sticky layout
+ * that covered the rightmost tab and truncated "New Session". */
+.kiro-session-actions-space {
+  flex: 0 0 48px !important;
+  min-width: 48px !important;
+  width: 48px !important;
+  height: 34px !important;
+  border-bottom: none !important;
+  box-sizing: border-box !important;
+}
+
+/* Kiro-style header icon buttons: two 20x20 codicon buttons in a 48px strip
+ * with 4px side padding, color #c1bec6, vertically centered (y=7-27 of 34). */
+.kiro-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 4px;
+  box-sizing: border-box;
+  height: 34px;
+}
+.kiro-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  color: var(--vscode-tab-inactiveForeground, #c1bec6);
+  cursor: pointer;
+  border-radius: 3px;
+}
+.kiro-icon-button:hover {
+  background: var(--vscode-list-hoverBackground, #2a2531);
+  color: var(--vscode-foreground, #fff);
+}
+
+/* Kiro "≡" session list: a full-height view under the 35px header
+ * (.session-manager-content > .session-history), NOT a route to /history.
+ * Fixed positioning keeps it inside the webview viewport while the chat
+ * body/still-mounted input remain untouched behind it. */
+.kiro-session-list-panel {
+  position: fixed !important;
+  inset: 35px 0 0 0 !important;
+  z-index: 900 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--vscode-editor-background, #211d25);
+  color: var(--vscode-foreground, #cccccc);
+  font-size: 13px;
+}
+.kiro-session-list-section-header {
+  display: flex;
+  align-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0 8px;
+  box-sizing: border-box;
+}
+.kiro-session-list-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground, #a9a7b0);
+}
+.kiro-session-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.kiro-session-list-empty {
+  padding: 12px 8px;
+  color: var(--vscode-descriptionForeground, #8c8996);
+  font-size: 12px;
+}
+.kiro-session-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: calc(100% - 8px);
+  min-height: 30px;
+  margin: 0 4px 2px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kiro-session-list-row:hover {
+  background: var(--vscode-list-hoverBackground, #2a2531);
+}
+.kiro-session-list-row.active {
+  color: var(--vscode-focusBorder, #b080ff);
+}
+.kiro-session-list-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kiro-session-list-row-date {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground, #8c8996);
+  font-size: 11px;
+}

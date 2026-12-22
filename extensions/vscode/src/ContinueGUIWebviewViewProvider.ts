@@ -107,8 +107,8 @@ export class ContinueGUIWebviewViewProvider
       `[webviewDiag] gui source t=${Date.now()} mode=${inDevelopmentMode ? "vite-dev" : "bundled"} force=${forceBundledGui}`,
     );
     if (inDevelopmentMode) {
-      scriptUri = "http://localhost:5173/src/main.tsx";
-      styleMainUri = "http://localhost:5173/src/index.css";
+      scriptUri = "http://127.0.0.1:5173/src/main.tsx";
+      styleMainUri = "http://127.0.0.1:5173/src/index.css";
     } else {
       scriptUri = panel.webview
         .asWebviewUri(vscode.Uri.joinPath(extensionUri, "gui/assets/index.js"))
@@ -181,7 +181,7 @@ export class ContinueGUIWebviewViewProvider
         ${
           inDevelopmentMode
             ? `<script type="module">
-          import RefreshRuntime from "http://localhost:5173/@react-refresh"
+          import RefreshRuntime from "http://127.0.0.1:5173/@react-refresh"
           RefreshRuntime.injectIntoGlobalHook(window)
           window.$RefreshReg$ = () => {}
           window.$RefreshSig$ = () => (type) => type
