@@ -17,10 +17,25 @@ export interface SessionChangedFile {
 }
 
 let storeRoot: string | undefined;
+let resolveRoot: (() => void) | undefined;
+const rootReady = new Promise<void>((resolve) => {
+  resolveRoot = resolve;
+});
 
 export function setChangedFilesStoreRoot(globalStoragePath: string): void {
   storeRoot = path.join(globalStoragePath, "changedFiles");
   void fs.mkdir(storeRoot, { recursive: true }).catch(() => {});
+  resolveRoot?.();
+  resolveRoot = undefined;
+}
+
+/** Wait until the store root has been set (extension activation may be async). */
+export async function waitForChangedFilesRoot(timeoutMs = 3000): Promise<void> {
+  if (storeRoot) return;
+  await Promise.race([
+    rootReady,
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
 }
 
 function fileFor(sessionId: string): string {
@@ -33,6 +48,7 @@ function fileFor(sessionId: string): string {
 export async function loadChangedFiles(
   sessionId: string,
 ): Promise<SessionChangedFile[]> {
+  await waitForChangedFilesRoot();
   try {
     const raw = await fs.readFile(fileFor(sessionId), "utf8");
     const parsed = JSON.parse(raw);
@@ -47,6 +63,7 @@ export async function saveChangedFiles(
   sessionId: string,
   files: SessionChangedFile[],
 ): Promise<void> {
+  await waitForChangedFilesRoot();
   if (!storeRoot) return;
   try {
     await fs.mkdir(storeRoot, { recursive: true });

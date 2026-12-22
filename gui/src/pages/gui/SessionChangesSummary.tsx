@@ -181,15 +181,11 @@ export function SessionChangesSummary({
       typeof file.originalContent === "string" ||
       typeof file.newContent === "string";
     if (hasDiff) {
-      ideMessenger.post("showChanges", {
-        title: file.filepath,
-        files: [
-          {
-            filepath: file.filepath,
-            originalContent: file.originalContent ?? "",
-            newContent: file.newContent ?? "",
-          },
-        ],
+      ideMessenger.post("showEditDiff", {
+        title: `${shortName(file.filepath)} (Agent changes)`,
+        filepath: file.filepath,
+        originalContent: file.originalContent ?? "",
+        newContent: file.newContent ?? "",
       });
     } else {
       ideMessenger.post("openFile", { path: file.filepath });

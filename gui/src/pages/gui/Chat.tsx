@@ -23,7 +23,6 @@ import TimelineItem from "../../components/gui/TimelineItem";
 import { NewSessionButton } from "../../components/mainInput/belowMainInput/NewSessionButton";
 import ThinkingBlockPeek from "../../components/mainInput/belowMainInput/ThinkingBlockPeek";
 import ContinueInputBox from "../../components/mainInput/ContinueInputBox";
-import { TurnNavigator, type TurnItem } from "./TurnNavigator";
 import { useOnboardingCard } from "../../components/OnboardingCard";
 import StepContainer from "../../components/StepContainer";
 import LazyMessageItem from "./LazyMessageItem";
@@ -74,20 +73,6 @@ import { ExploreDialogWatcher } from "./ExploreDialogWatcher";
 import { WelcomeView } from "./WelcomeView";
 import { useAutoScroll } from "./useAutoScroll";
 import { useImageZoom } from "./useImageZoom";
-
-// Flatten a chat message's content (string or multimodal parts) to plain text
-// for use as a turn navigator preview.
-function getMessageText(content: any): string {
-  if (!content) return "";
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((p: any) => (typeof p === "string" ? p : (p?.text ?? "")))
-      .join(" ")
-      .trim();
-  }
-  return "";
-}
 
 // Helper function to find the index of the latest conversation summary
 function findLatestSummaryIndex(history: ChatHistoryItem[]): number {
@@ -281,6 +266,20 @@ export function Chat() {
   }, []);
 
   useAutoScroll(stepsDivRef, history, isStreaming, activeSessionId);
+
+  const hasHistory = history.length > 0;
+  const [isSessionSettling, setIsSessionSettling] = useState(true);
+  useEffect(() => {
+    setIsSessionSettling(true);
+    // Empty session: keep the Loading surface only briefly.
+    const timer = window.setTimeout(() => setIsSessionSettling(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [activeSessionId]);
+  useEffect(() => {
+    if (!hasHistory) return;
+    const timer = window.setTimeout(() => setIsSessionSettling(false), 800);
+    return () => window.clearTimeout(timer);
+  }, [activeSessionId, hasHistory]);
 
   // Mark the moment React commits this session's tree to the DOM.
   useLayoutEffect(() => {
@@ -668,34 +667,7 @@ export function Chat() {
   );
 
   const showScrollbar = showChatScrollbar ?? window.innerHeight > 5000;
-
-  // Derive turn list (user question -> first following assistant answer) for
-  // the slide-out navigator. Pure function of history; safe to recompute.
-  const turns = useMemo<TurnItem[]>(() => {
-    const list: TurnItem[] = [];
-    for (const item of history) {
-      const role = item.message.role;
-      if (role === "user") {
-        list.push({
-          id: item.message.id,
-          q: getMessageText(item.message.content).trim(),
-          answerId: "",
-          answer: "",
-        });
-      } else if (
-        (role === "assistant" || role === "tool" || role === "thinking") &&
-        list.length > 0
-      ) {
-        const last = list[list.length - 1];
-        if (!last.answerId) last.answerId = item.message.id;
-        // Accumulate the full answer text (assistant + tool output) so the
-        // navigator's keyword search can match reply content too.
-        const txt = getMessageText(item.message.content).trim();
-        if (txt) last.answer = last.answer ? `${last.answer} ${txt}` : txt;
-      }
-    }
-    return list;
-  }, [history]);
+  const settlingChat = isSessionSettling;
 
   return (
     <>
@@ -704,8 +676,19 @@ export function Chat() {
 
       <StepsDiv
         ref={stepsDivRef}
-        className={`kiro-chat-scroll pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll`}
+        className={`kiro-chat-scroll pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll ${settlingChat ? "kiro-chat-scroll--settling" : ""}`}
+        aria-busy={settlingChat}
       >
+        <div
+          className="kiro-session-loading-overlay"
+          data-visible={settlingChat ? "true" : "false"}
+          role={settlingChat ? "status" : undefined}
+          aria-hidden={settlingChat ? undefined : true}
+          aria-live="polite"
+        >
+          <div className="kiro-session-loading-spinner" />
+          <span>Loading</span>
+        </div>
         <DeprecationBanner dismissable={true} />
         {highlights}
         {history
@@ -717,7 +700,6 @@ export function Chat() {
               // The newest message is the streaming target and the scroll
               // anchor — always mount it, plus any message while streaming.
               alwaysRender={index === history.length - 1 || isSessionBusy}
-              minHeight={index === history.length - 1 ? "200px" : undefined}
             >
               <ErrorBoundary FallbackComponent={fallbackRender}>
                 {renderChatHistoryItem(item, index)}
@@ -831,7 +813,8 @@ export function Chat() {
         </div>
       </div>
 
-      {turns.length > 1 && <TurnNavigator turns={turns} />}
+      {/* Right-edge hover history navigator disabled — it pops out on hover
+          and obscures the chat. Keep the component for easy re-enable. */}
     </>
   );
 }

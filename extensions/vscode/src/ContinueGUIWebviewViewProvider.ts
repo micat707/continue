@@ -35,10 +35,19 @@ export class ContinueGUIWebviewViewProvider
         this.webviewProtocol.webview = webviewView.webview;
       }
     });
+    console.log(
+      `[webviewDiag] resolve t=${Date.now()} windowId=${this.windowId} visible=${webviewView.visible}`,
+    );
     bootPerf("GUI webview: resolveWebviewView enter");
-    webviewView.webview.html = this.getSidebarContent(
-      this.extensionContext,
-      webviewView,
+    webviewView.onDidChangeVisibility((visible) => {
+      console.log(
+        `[webviewDiag] visibility t=${Date.now()} windowId=${this.windowId} visible=${visible}`,
+      );
+    });
+    const html = this.getSidebarContent(this.extensionContext, webviewView);
+    webviewView.webview.html = html;
+    console.log(
+      `[webviewDiag] html assigned t=${Date.now()} windowId=${this.windowId} length=${html.length}`,
     );
     bootPerf("GUI webview: HTML assigned");
   }
@@ -90,8 +99,13 @@ export class ContinueGUIWebviewViewProvider
       .asWebviewUri(vscode.Uri.joinPath(extensionUri, "gui"))
       .toString();
 
+    const forceBundledGui = process.env.CONTINUE_GUI_USE_BUNDLE === "1";
     const inDevelopmentMode =
-      context?.extensionMode === vscode.ExtensionMode.Development;
+      context?.extensionMode === vscode.ExtensionMode.Development &&
+      !forceBundledGui;
+    console.log(
+      `[webviewDiag] gui source t=${Date.now()} mode=${inDevelopmentMode ? "vite-dev" : "bundled"} force=${forceBundledGui}`,
+    );
     if (inDevelopmentMode) {
       scriptUri = "http://localhost:5173/src/main.tsx";
       styleMainUri = "http://localhost:5173/src/index.css";
@@ -149,20 +163,18 @@ export class ContinueGUIWebviewViewProvider
 
         <title>Continue</title>
       </head>
-      <body style="background-color:#181818">
+      <body style="background-color: var(--vscode-editor-background, #211d25)">
         <div id="root">
-          <!-- Boot splash: visible immediately (React replaces #root children
-               on mount), so webview cold-starts never show a blank page. -->
           <style>
-            @keyframes continue-boot-spin { to { transform: rotate(360deg); } }
+            @keyframes kiro-session-spin { to { transform: rotate(360deg); } }
           </style>
           <div
-            style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#9ca3af;font-family:sans-serif;font-size:13px;background-color:#181818"
+            style="position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--vscode-editor-background,#211d25);color:var(--vscode-focusBorder,#9e61ff);font-family:var(--vscode-font-family,sans-serif);font-size:13px"
           >
             <div
-              style="width:28px;height:28px;border:3px solid #374151;border-top-color:#8b5cf6;border-radius:50%;animation:continue-boot-spin 0.8s linear infinite"
+              style="width:28px;height:28px;border-radius:50%;border:2px solid rgba(158,100,255,0.25);border-top-color:currentColor;animation:kiro-session-spin 0.8s linear infinite"
             ></div>
-            <span>Continue 加载中…</span>
+            <span>Loading</span>
           </div>
         </div>
 

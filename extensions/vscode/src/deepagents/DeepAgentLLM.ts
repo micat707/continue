@@ -220,8 +220,8 @@ export function setChangedFilesRoot(globalStoragePath: string): void {
 /** Ensure a session's map is hydrated from disk before it is read. */
 async function ensureSessionLoaded(sessionId: string): Promise<void> {
   if (loadedSessions.has(sessionId)) return;
-  loadedSessions.add(sessionId);
   const persisted = await loadChangedFiles(sessionId);
+  loadedSessions.add(sessionId);
   if (persisted.length === 0) return;
   const map = getSessionChangedFilesMap(sessionId);
   for (const f of persisted) {
