@@ -1,3 +1,4 @@
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -99,12 +100,112 @@ export function getSharedConfigFilePath(): string {
   return path.join(getContinueGlobalPath(), "sharedConfig.json");
 }
 
+/**
+ * Normalize a workspace path so GUI (URI form, e.g. `file:///d:/proj`) and CLI
+ * (bare absolute path, e.g. `d:\proj`) resolve to the same directory hash.
+ * Mirrors Kiro's `computeWorkspaceHash` normalization.
+ */
+export function normalizeWorkspacePath(workspaceDirectory: string): string {
+  let result = workspaceDirectory;
+  if (URI.parse(result).scheme === "file" && URI.parse(result).path) {
+    result = URI.parse(result).path!;
+  }
+  // Normalize separators and drive-letter casing, just like Kiro does.
+  result = result.replace(/\\/g, "/").toLowerCase();
+  // A file:// URI yields `/d:/proj` on Windows, while a bare path yields
+  // `d:/proj`. Strip the leading slash before a drive letter so both forms
+  // resolve to the same directory (GUI writes URIs, CLI writes bare paths).
+  if (/^\/[a-z]:\//.test(result)) {
+    result = result.slice(1);
+  }
+  return result;
+}
+
+/** Kiro-style per-workspace directory hash: sha256(normalized path), first 16 hex chars. */
+export function getWorkspaceHash(workspaceDirectory: string): string {
+  if (!workspaceDirectory) {
+    return "_global";
+  }
+  const normalized = normalizeWorkspacePath(workspaceDirectory);
+  if (!normalized) {
+    return "_global";
+  }
+  return crypto
+    .createHash("sha256")
+    .update(normalized)
+    .digest("hex")
+    .substring(0, 16);
+}
+
+/**
+ * Per-workspace sessions directory: `~/.continue/sessions/<workspaceHash>`.
+ * Called for save; created on demand.
+ */
+export function getWorkspaceSessionsFolderPath(
+  workspaceDirectory: string,
+): string {
+  const folder = path.join(
+    getSessionsFolderPath(),
+    getWorkspaceHash(workspaceDirectory),
+  );
+  if (!fs.existsSync(folder)) {
+    fs.mkdirSync(folder, { recursive: true });
+  }
+  return folder;
+}
+
+/**
+ * Locate a session file by id across all workspace subdirectories, plus the
+ * legacy flat layout (pre-migration). Returns undefined if not found.
+ */
+export function findSessionFilePath(sessionId: string): string | undefined {
+  const sessionsRoot = getSessionsFolderPath();
+  const fileName = `${sessionId}.json`;
+
+  // New layout: scan workspace subdirectories.
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
+  } catch {
+    // ignore
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const candidate = path.join(sessionsRoot, entry.name, fileName);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  // Legacy flat layout fallback.
+  const legacy = path.join(sessionsRoot, fileName);
+  if (fs.existsSync(legacy)) return legacy;
+
+  return undefined;
+}
+
+/**
+ * @deprecated Prefer `findSessionFilePath` or pass a workspaceDirectory. Kept
+ * for callers that only have a sessionId; resolves via the legacy flat path.
+ */
 export function getSessionFilePath(sessionId: string): string {
   return path.join(getSessionsFolderPath(), `${sessionId}.json`);
 }
 
 export function getSessionsListPath(): string {
   const filepath = path.join(getSessionsFolderPath(), "sessions.json");
+  if (!fs.existsSync(filepath)) {
+    fs.writeFileSync(filepath, JSON.stringify([]));
+  }
+  return filepath;
+}
+
+/** Per-workspace sessions index file: `~/.continue/sessions/<hash>/sessions.json`. */
+export function getWorkspaceSessionsListPath(
+  workspaceDirectory: string,
+): string {
+  const filepath = path.join(
+    getWorkspaceSessionsFolderPath(workspaceDirectory),
+    "sessions.json",
+  );
   if (!fs.existsSync(filepath)) {
     fs.writeFileSync(filepath, JSON.stringify([]));
   }

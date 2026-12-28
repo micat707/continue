@@ -1,6 +1,46 @@
 import { getUriPathBasename } from "core/util/uri";
-import { ReactNode } from "react";
+import { ReactNode, useState } from "react";
 import FileIcon from "../../../FileIcon";
+
+/** Clamped description with a one-click copy of the FULL (untruncated) text.
+ *  The button sits inline to the right so it never changes the card's height. */
+function DescriptionWithCopy({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const onCopy = () => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div className="agent-interaction-panel-description-row">
+      <div
+        className="agent-interaction-panel-description"
+        title={text}
+        style={{
+          fontSize: 11,
+          opacity: 0.6,
+          marginTop: 2,
+          lineHeight: 1.4,
+        }}
+      >
+        {text}
+      </div>
+      <button
+        type="button"
+        className="kiro-icon-button agent-interaction-description-copy"
+        title={copied ? "已复制" : "复制完整内容"}
+        aria-label="复制完整内容"
+        onClick={onCopy}
+      >
+        <i
+          className={`kiro-icon codicon ${
+            copied ? "codicon-check" : "codicon-copy"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
 
 /**
  * Split a RAW path (Windows or POSIX, e.g. "F:\item" or "src/lib/a.ts") into
@@ -139,16 +179,7 @@ export function ReviewChangesCard({
                   </div>
 
                   {item.description && (
-                    <div
-                      style={{
-                        fontSize: 11,
-                        opacity: 0.6,
-                        marginTop: 2,
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {item.description}
-                    </div>
+                    <DescriptionWithCopy text={item.description} />
                   )}
 
                   {item.actions ? (

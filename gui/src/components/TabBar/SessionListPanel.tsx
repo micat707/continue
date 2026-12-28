@@ -79,6 +79,16 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
   }, [onClose]);
 
   const openSession = (session: SessionRow) => {
+    console.log(
+      "[GATE] LIST-CLICK session=" +
+        session.sessionId.slice(0, 8) +
+        " title=" +
+        session.title +
+        " active=" +
+        String(activeSessionId).slice(0, 8) +
+        " t=" +
+        Math.round(performance.now()),
+    );
     onClose();
     if (session.sessionId === activeSessionId) return;
     // Match TabBar.handleTabClick: activate in the same tick (so the tab

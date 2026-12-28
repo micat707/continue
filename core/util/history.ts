@@ -1,13 +1,17 @@
 import * as fs from "fs";
+import * as path from "path";
 
 import { BaseSessionMetadata, Session } from "../index.js";
 import { ListHistoryOptions } from "../protocol/core.js";
 
 import { NEW_SESSION_TITLE } from "./constants.js";
 import {
+  findSessionFilePath,
   getSessionFilePath,
   getSessionsFolderPath,
   getSessionsListPath,
+  getWorkspaceSessionsFolderPath,
+  getWorkspaceSessionsListPath,
 } from "./paths.js";
 function safeParseArray<T>(
   value: string,
@@ -22,8 +26,84 @@ function safeParseArray<T>(
 }
 
 export class HistoryManager {
+  private migrationDone = false;
+
+  /**
+   * One-time migration from the legacy flat layout (`sessions/<uuid>.json` +
+   * one global `sessions.json`) to the Kiro-style per-workspace layout
+   * (`sessions/<workspaceHash>/<uuid>.json`). Uses a marker file so it runs at
+   * most once per install. Originals are kept as a fallback, never deleted.
+   */
+  private migrateLegacyLayout(): void {
+    if (this.migrationDone) return;
+    this.migrationDone = true;
+
+    const root = getSessionsFolderPath();
+    const marker = path.join(root, ".workspace-migration-v1");
+    if (fs.existsSync(marker)) return;
+
+    try {
+      const listPath = getSessionsListPath();
+      const raw = fs.existsSync(listPath)
+        ? fs.readFileSync(listPath, "utf8")
+        : "[]";
+      const metadata = safeParseArray<BaseSessionMetadata>(raw) ?? [];
+
+      // Group legacy metadata by workspace so we can build each workspace's
+      // index file as well as copy the session bodies.
+      const byWorkspace = new Map<string, BaseSessionMetadata[]>();
+      for (const item of metadata) {
+        if (!item || typeof item.sessionId !== "string") continue;
+        const ws = item.workspaceDirectory ?? "";
+        const group = byWorkspace.get(ws) ?? [];
+        group.push(item);
+        byWorkspace.set(ws, group);
+
+        const legacyFile = path.join(root, `${item.sessionId}.json`);
+        if (!fs.existsSync(legacyFile)) continue;
+        const wsDir = getWorkspaceSessionsFolderPath(ws);
+        const targetFile = path.join(wsDir, `${item.sessionId}.json`);
+        if (!fs.existsSync(targetFile)) {
+          fs.copyFileSync(legacyFile, targetFile);
+        }
+      }
+
+      // Populate each workspace's index from its legacy metadata entries.
+      for (const [ws, group] of byWorkspace) {
+        const wsIndexPath = getWorkspaceSessionsListPath(ws);
+        let wsIndex: BaseSessionMetadata[] = [];
+        if (fs.existsSync(wsIndexPath)) {
+          wsIndex =
+            safeParseArray<BaseSessionMetadata>(
+              fs.readFileSync(wsIndexPath, "utf8"),
+            ) ?? [];
+        }
+        const existingIds = new Set(wsIndex.map((s) => s.sessionId));
+        for (const meta of group) {
+          if (!existingIds.has(meta.sessionId)) {
+            wsIndex.push(meta);
+          }
+        }
+        fs.writeFileSync(wsIndexPath, JSON.stringify(wsIndex, undefined, 2));
+      }
+
+      fs.writeFileSync(
+        marker,
+        JSON.stringify({ completedAt: new Date().toISOString() }),
+      );
+    } catch (e) {
+      console.warn(`Session workspace migration failed: ${e}`);
+    }
+  }
+
   list(options: ListHistoryOptions): BaseSessionMetadata[] {
-    const filepath = getSessionsListPath();
+    this.migrateLegacyLayout();
+
+    // When a specific workspace is requested, read only that workspace's
+    // index (Kiro-style: only touch the relevant workspace's data).
+    const filepath = options.workspaceDirectory
+      ? getWorkspaceSessionsListPath(options.workspaceDirectory)
+      : getSessionsListPath();
     if (!fs.existsSync(filepath)) {
       return [];
     }
@@ -58,30 +138,44 @@ export class HistoryManager {
   }
 
   delete(sessionId: string) {
-    // Delete a session
-    const sessionFile = getSessionFilePath(sessionId);
-    if (!fs.existsSync(sessionFile)) {
-      throw new Error(`Session file ${sessionFile} does not exist`);
+    this.migrateLegacyLayout();
+
+    // Locate the session file in its workspace subdirectory (or legacy flat).
+    const sessionFile = findSessionFilePath(sessionId);
+    if (!sessionFile || !fs.existsSync(sessionFile)) {
+      // Keep the legacy message shape (with the flat path) for compatibility.
+      throw new Error(
+        `Session file ${getSessionFilePath(sessionId)} does not exist`,
+      );
     }
     fs.unlinkSync(sessionFile);
 
-    // Read and update the sessions list
-    const sessionsListFile = getSessionsListPath();
-    const sessionsListRaw = fs.readFileSync(sessionsListFile, "utf-8");
-    let sessionsList =
-      safeParseArray<BaseSessionMetadata>(
-        sessionsListRaw,
-        "Error parsing sessions.json",
-      ) ?? [];
+    // Remove from both the global master index and the per-workspace index.
+    for (const listFile of this._allIndexPaths()) {
+      if (!fs.existsSync(listFile)) continue;
+      const raw = fs.readFileSync(listFile, "utf-8");
+      let list = safeParseArray<BaseSessionMetadata>(raw) ?? [];
+      const next = list.filter((s) => s.sessionId !== sessionId);
+      if (next.length !== list.length) {
+        fs.writeFileSync(listFile, JSON.stringify(next, undefined, 2));
+      }
+    }
+  }
 
-    sessionsList = sessionsList.filter(
-      (session) => session.sessionId !== sessionId,
-    );
-
-    fs.writeFileSync(
-      sessionsListFile,
-      JSON.stringify(sessionsList, undefined, 2),
-    );
+  /** All sessions index files: the global master + every workspace's index. */
+  private _allIndexPaths(): string[] {
+    const root = getSessionsFolderPath();
+    const paths: string[] = [getSessionsListPath()];
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const p = path.join(root, entry.name, "sessions.json");
+        if (fs.existsSync(p)) paths.push(p);
+      }
+    } catch {
+      // ignore
+    }
+    return paths;
   }
 
   clearAll() {
@@ -90,9 +184,10 @@ export class HistoryManager {
 
   load(sessionId: string): Session {
     try {
-      const sessionFile = getSessionFilePath(sessionId);
-      if (!fs.existsSync(sessionFile)) {
-        throw new Error(`Session file ${sessionFile} does not exist`);
+      this.migrateLegacyLayout();
+      const sessionFile = findSessionFilePath(sessionId);
+      if (!sessionFile || !fs.existsSync(sessionFile)) {
+        throw new Error(`Session file for ${sessionId} does not exist`);
       }
       const session: Session = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
       session.sessionId = sessionId;
@@ -109,9 +204,10 @@ export class HistoryManager {
   }
 
   save(session: Session) {
-    // Save the main session json file
-    // Explicitely rewriting here to influence the written key order in the file!
-    // e.g. id at the top, history next, etc.
+    this.migrateLegacyLayout();
+
+    // Save into the per-workspace directory (Kiro-style layout).
+    // Explicitly rewriting here to influence the written key order in the file!
     const orderedSession: Session = {
       sessionId: session.sessionId,
       title: session.title,
@@ -128,66 +224,73 @@ export class HistoryManager {
       orderedSession.usage = session.usage;
     }
 
+    const workspaceDir = getWorkspaceSessionsFolderPath(
+      session.workspaceDirectory ?? "",
+    );
     fs.writeFileSync(
-      getSessionFilePath(session.sessionId),
+      path.join(workspaceDir, `${session.sessionId}.json`),
       JSON.stringify(orderedSession, undefined, 2),
     );
 
-    // Read and update the sessions list
-    const sessionsListFilePath = getSessionsListPath();
-    try {
-      const rawSessionsList = fs.readFileSync(sessionsListFilePath, "utf-8");
+    const messageCount = session.history.filter(
+      (item) => item.message.role === "assistant",
+    ).length;
 
-      let sessionsList: BaseSessionMetadata[];
+    // Update both the global master index and the per-workspace index so that
+    // list(all) and list(workspace) stay consistent.
+    for (const listFilePath of [
+      getSessionsListPath(),
+      getWorkspaceSessionsListPath(session.workspaceDirectory ?? ""),
+    ]) {
       try {
-        sessionsList = JSON.parse(rawSessionsList);
-      } catch (e) {
-        if (rawSessionsList.trim() === "") {
-          fs.writeFileSync(sessionsListFilePath, JSON.stringify([]));
-          sessionsList = [];
-        } else {
-          throw e;
+        let sessionsList: BaseSessionMetadata[] = [];
+        if (fs.existsSync(listFilePath)) {
+          const raw = fs.readFileSync(listFilePath, "utf-8");
+          try {
+            sessionsList = JSON.parse(raw);
+          } catch (e) {
+            if (raw.trim() === "") {
+              sessionsList = [];
+            } else {
+              throw e;
+            }
+          }
         }
-      }
 
-      let found = false;
-      const messageCount = session.history.filter(
-        (item) => item.message.role === "assistant",
-      ).length;
-      for (const sessionMetadata of sessionsList) {
-        if (sessionMetadata.sessionId === session.sessionId) {
-          sessionMetadata.title = session.title;
-          sessionMetadata.workspaceDirectory = session.workspaceDirectory;
-          sessionMetadata.messageCount = messageCount;
-          found = true;
-          break;
+        let found = false;
+        for (const meta of sessionsList) {
+          if (meta.sessionId === session.sessionId) {
+            meta.title = session.title;
+            meta.workspaceDirectory = session.workspaceDirectory;
+            meta.messageCount = messageCount;
+            found = true;
+            break;
+          }
         }
-      }
+        if (!found) {
+          sessionsList.push({
+            sessionId: session.sessionId,
+            title: session.title,
+            dateCreated: String(Date.now()),
+            workspaceDirectory: session.workspaceDirectory,
+            messageCount,
+          });
+        }
 
-      if (!found) {
-        const sessionMetadata: BaseSessionMetadata = {
-          sessionId: session.sessionId,
-          title: session.title,
-          dateCreated: String(Date.now()),
-          workspaceDirectory: session.workspaceDirectory,
-          messageCount,
-        };
-        sessionsList.push(sessionMetadata);
-      }
-
-      fs.writeFileSync(
-        sessionsListFilePath,
-        JSON.stringify(sessionsList, undefined, 2),
-      );
-    } catch (error) {
-      if (error instanceof SyntaxError) {
+        fs.writeFileSync(
+          listFilePath,
+          JSON.stringify(sessionsList, undefined, 2),
+        );
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new Error(
+            `It looks like there is a JSON formatting error in your sessions.json file (${listFilePath}). Please fix this before creating a new session.`,
+          );
+        }
         throw new Error(
-          `It looks like there is a JSON formatting error in your sessions.json file (${sessionsListFilePath}). Please fix this before creating a new session.`,
+          `It looks like there is a validation error in your sessions.json file (${listFilePath}). Please fix this before creating a new session. Error: ${error}`,
         );
       }
-      throw new Error(
-        `It looks like there is a validation error in your sessions.json file (${sessionsListFilePath}). Please fix this before creating a new session. Error: ${error}`,
-      );
     }
   }
 }

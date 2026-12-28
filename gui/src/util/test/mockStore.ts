@@ -55,6 +55,7 @@ export const getEmptyRootState: () => RootState = () => {
       activeSessionId: INITIAL_SESSION_STATE.activeSessionId,
       isSessionMetadataLoading: false,
       allSessionMetadata: [],
+      loadingSessionId: null,
       sessions,
     } as RootState["session"],
   };

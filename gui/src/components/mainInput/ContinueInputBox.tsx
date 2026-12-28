@@ -125,7 +125,9 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
       className={`${props.hidden ? "hidden" : ""}`}
       data-testid={`continue-input-box-${props.inputId}`}
     >
-      <div className={`relative flex flex-col px-2`}>
+      <div
+        className={`relative flex flex-col ${props.isMainInput ? "" : "px-2"}`}
+      >
         {props.isMainInput && (
           <LumpSlot>
             {props.aboveInput}

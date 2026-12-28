@@ -1,11 +1,10 @@
 /*
  * Kiro-inspired skin for the MicatCode (Continue fork) chat UI.
  *
- * Palette below is Kiro's AUTHENTIC theme, extracted from Kiro's live webview
- * (dom.html <html> inline style). Kiro = dark violet theme, NOT orange:
- *   bg #211d25, input #28242e, accent #b080ff, button #7138cc, focus #9e61ff.
- * These override the host-injected --vscode-* tokens (reversible: delete the
- * @import in index.css + this file to revert).
+ * Colors follow the host VS Code theme via --vscode-* tokens (e.g. Kiro Dark
+ * gives the dark violet palette, other themes give their own). No --vscode-*
+ * values are hardcoded here, so switching the workbench color theme updates
+ * the chat UI too.
  *
  * NOTE: layout (session tabs, per-turn usage, agent/model selector) is a
  * separate, component-level port — see kiro-layout work. This file is colors
@@ -13,31 +12,15 @@
  */
 
 :root {
-  /* Surfaces (Kiro's dark violet) */
-  --vscode-editor-background: #211d25 !important;
-  --vscode-sideBar-background: #211d25 !important;
-  --vscode-panel-background: #211d25 !important;
-  --vscode-input-background: #28242e !important;
-  --vscode-input-border: #4a464f !important;
-  --vscode-input-foreground: #ffffff !important;
-  --vscode-foreground: #ffffff !important;
-  /* Continue's varWithFallback("foreground") resolves through THESE three
-     (sideBar → editor → panel), not --vscode-foreground. Without overriding
-     them the host theme's gray (#ccc-ish) leaks into chat text. */
-  --vscode-sideBar-foreground: #ffffff !important;
-  --vscode-editor-foreground: #ffffff !important;
-  --vscode-panel-foreground: #ffffff !important;
-  --vscode-descriptionForeground: rgba(255, 255, 255, 0.7) !important;
+  /* Accent token for message/step icons. The host does not inject
+     --vscode-accent, so deriving it from --vscode-focusBorder keeps the violet
+     look under Kiro Dark while following the active theme (e.g. blue on Light+). */
+  --vscode-accent: var(--vscode-focusBorder, #9e61ff);
 
-  /* Values taken verbatim from Kiro's live computed styles for the code block
-     (dom_java_show.html). The block bg is --vscode-chatCode-background
-     (foreground @ 5% alpha), NOT the sidebar colour; its border is
-     --vscode-editorGroup-border (#4a464f), not panel-border (transparent). */
+  /* Code block bg = foreground @ 5% alpha, follows the active theme. */
   --vscode-chatCode-background: hsl(from var(--vscode-foreground) h s l / 0.05);
-  --vscode-editorGroup-border: #4a464f !important;
 
-  /* shadcn tokens used by Kiro's Tailwind classes, mapped to the exact VS Code
-     tokens Kiro's computed styles resolve to. */
+  /* shadcn tokens used by Kiro's Tailwind classes, mapped to VS Code tokens. */
   --border: var(
     --vscode-editorGroup-border,
     var(--vscode-panel-border, transparent)
@@ -51,26 +34,6 @@
   );
   --radius-md: 6px; /* Kiro: --radius-md = 6px (code block body radius) */
   --radius-xl: 12px; /* Kiro: --radius-xl = 12px (outer block radius) */
-
-  /* Accent / brand (violet) */
-  --vscode-accent: #b080ff !important;
-  --vscode-focusBorder: #9e61ff !important;
-  --vscode-textLink-foreground: #b080ff !important;
-  --vscode-textLink-activeForeground: #8dc8fb !important;
-
-  /* Buttons (Kiro's send button is deep violet) */
-  --vscode-button-background: #7138cc !important;
-  --vscode-button-foreground: #f2f1f4 !important;
-  --vscode-button-hoverBackground: #8e47ff !important;
-
-  /* Activity bar accents */
-  --vscode-activityBar-background: #28242e !important;
-  --vscode-activityBar-foreground: #b080ff !important;
-  --vscode-activityBar-inactiveForeground: #c1bec6 !important;
-
-  /* Input animated focus border (Kiro's working-border colors) */
-  --vscode-chat-inputWorkingBorderColor1: #7138cc !important;
-  --vscode-chat-inputWorkingBorderColor2: #381b68 !important;
 }
 
 /* Chat containers: keep full width (Kiro is full-width in a narrow panel,
@@ -96,6 +59,10 @@
   /* Restored markdown/tool cards must not make the browser adjust scrollTop
      behind our bottom-pin; that showed up as visible jitter on session load. */
   overflow-anchor: none;
+  /* No divider at the bottom of the message list. The composer used to draw a
+     hairline via .kiro-chat-input's border-top at this exact seam; both are
+     removed so the chat body flows straight into the input. */
+  border-bottom: none !important;
 
   /* NOTE: the left/right 8px gutter is NOT applied here. A scroll/clip
      container (overflow-x: clip) collapses its END padding (right) into the
@@ -129,6 +96,7 @@
   gap: 10px;
   background: var(--vscode-editor-background, #211d25);
   color: var(--vscode-focusBorder, #9e61ff);
+  font-family: var(--vscode-font-family, sans-serif);
   font-size: 13px;
   transition: opacity 0.15s ease-out;
 }
@@ -155,13 +123,11 @@
   }
 }
 
-/* markdown.css also defines --color-fg-default via
-   [data-color-mode*="dark"] .wmde-markdown (same specificity, LATER in the
-   bundle), so a plain override loses the cascade order. !important on a
-   custom property wins regardless of order. */
+/* Follow the host theme for markdown foreground (markdown.css otherwise
+   forces its own --color-fg-default later in the bundle). */
 .kiro-chat-scroll .wmde-markdown,
 .kiro-chat-scroll .wmde-markdown-var {
-  --color-fg-default: #ffffff !important;
+  --color-fg-default: var(--vscode-foreground, #ffffff);
   color: var(--vscode-foreground, #ffffff);
 }
 
@@ -197,7 +163,7 @@
    right-aligned Model label stays fully visible inside the column. */
 .kiro-chat-scroll .thread-message {
   margin: 6px 0;
-  padding: 0 10px;
+  padding: 0 8px;
 }
 
 /* User turns: Kiro right-aligns the user message as a fit-content dark
@@ -504,15 +470,6 @@
   box-shadow: none !important;
 }
 
-/* Kiro-style session tab accents (purple top border on active tab) */
-:root {
-  --vscode-tab-activeBorderTop: #b080ff !important;
-  --vscode-tab-activeBackground: #2a2531 !important;
-  --vscode-tab-inactiveBackground: #211d25 !important;
-  --vscode-tab-activeForeground: #ffffff !important;
-  --vscode-tab-inactiveForeground: #c1bec6 !important;
-}
-
 /* Kiro message header (.agent-message-meta): avatar + "Kiro" role label
    above assistant turns. Kiro indents this row only slightly (~15px) from the
    panel edge. The column already insets 8px via .kiro-chat-scroll, so a
@@ -631,6 +588,24 @@
   font-size: var(--vscode-font-size, 13px);
 }
 
+/* Kiro: the approval card slides up from below (translateY(100%) -> 0) with a
+   fade, .2s ease-in. Only transform/opacity are animated — compositor-only,
+   so the layout is already final when the animation starts: no reflow, no
+   jitter. Mirrors kiro-ui-agent-chat's @starting-style rule exactly. */
+.agent-interaction-panel {
+  transform: translateY(0);
+  opacity: 1;
+  transition:
+    transform 0.2s ease-in,
+    opacity 0.2s ease-in;
+}
+@starting-style {
+  .agent-interaction-panel {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
 .agent-interaction-panel[data-variant="call-to-action"] {
   --agent-interaction-panel-border: var(--vscode-focusBorder, #9e61ff);
 }
@@ -675,6 +650,33 @@
 
 .agent-interaction-panel-content {
   padding: var(--spacing-md);
+}
+
+/* Clamp long approval descriptions (e.g. shell commands) to a fixed height so
+   the card's height never varies with command length — a taller card would
+   trigger a delayed paddingBottom band jump in useAutoScroll and visibly shove
+   the conversation up. Full text stays available via the native title tooltip. */
+.agent-interaction-panel-description-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.agent-interaction-panel-description {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.agent-interaction-description-copy {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+.agent-interaction-description-copy:hover {
+  opacity: 1;
 }
 
 .agent-interaction-panel-bottom-bar {
@@ -2564,6 +2566,19 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   font-size: 14px; /* text-sm */
 }
 
+/* Included Steering / context peek rendered as a sibling BELOW the user
+   bubble (mirroring kiro_ref/steering_dom.html, where .collapsible-container
+   is outside .user-message). Keeping it out of the bubble's fit-content column
+   stops the wide steering row from stretching the bubble and leaving a blank
+   gap to the right of the message text. */
+.kiro-user-peek {
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
 /* Kiro steering/rules collapsible, mirroring kiro-ui-agent-chat's
    .collapsible-container styles from kiro_ref/steering_dom.html. */
 .kiro-collapsible-container {
@@ -2701,18 +2716,25 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   min-height: 35px !important;
   margin-top: 0 !important;
   background: var(--vscode-titleBar-activeBackground, #28242e) !important;
-  border-bottom: 1px solid var(--vscode-panel-border, #4a464f) !important;
+  /* Kiro's .session-manager-header uses the editor group header tab border
+   * token; the panel border token is transparent in most themes. */
+  border-bottom: 1px solid
+    var(
+      --vscode-editorGroupHeader-tabsBorder,
+      var(--vscode-sideBarTitle-border, #4a464f)
+    ) !important;
   box-sizing: border-box;
   font-size: 13px;
   line-height: 19.5px;
 }
 
 /* Input area: Kiro wraps the composer in an 8px-padded region on the panel
- * background with a hairline top border. Keep the composer itself opaque. */
+ * background. Keep the composer itself opaque. No top border — it drew a
+ * hairline at the chat-body seam that read as an extra divider line. */
 .kiro-chat-input {
   padding: 8px !important;
   box-sizing: border-box;
-  border-top: 1px solid var(--vscode-panel-border, transparent) !important;
+  border-top: none !important;
 }
 
 /* Message text: Kiro uses 13px with 1.5 line-height (19.5px). */
@@ -2771,9 +2793,10 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   height: 3px;
   z-index: 11;
   opacity: 0;
-  transition:
-    opacity 0.15s,
-    height 0.15s;
+  /* Only transition opacity — animating height changes layout every frame,
+   * which feeds the webview's ResizeObservers into a "loop completed with
+   * undelivered notifications" cycle (and can stall UI teardown). */
+  transition: opacity 0.15s;
   cursor: default;
   background: transparent;
 }
@@ -2781,6 +2804,8 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   opacity: 1;
 }
 .kiro-tab-scrollbar-track:hover {
+  /* Keep the thicker hover affordance but without a transition so it is a
+   * single layout change rather than a continuous one. */
   height: 6px;
 }
 .kiro-tab-scrollbar-thumb {
@@ -2812,12 +2837,13 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
 
 /* Tab buttons fill the 34px strip with a fixed readable width. Kiro's
  * .tab-bar-item is 35px tall; our Tab styled component was 25px. The 1px right
- * separator uses the same panel-border var Kiro uses (#4a464f). */
+ * separator uses Kiro's tab border token (--vscode-tab-border); the panel
+ * border token is transparent in most themes and would hide the separator. */
 .kiro-tab-scroll > [class*="sc-"] {
   height: 34px !important;
   min-width: 130px !important;
   flex: 0 0 auto !important;
-  border-right: 1px solid var(--vscode-panel-border, #4a464f) !important;
+  border-right: 1px solid var(--vscode-tab-border, #4a464f) !important;
 }
 
 /* Fixed 48px actions sibling — the key difference from the old sticky layout

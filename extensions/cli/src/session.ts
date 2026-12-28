@@ -10,6 +10,7 @@ import type {
   Usage,
 } from "core/index.js";
 import historyManager from "core/util/history.js";
+import { findSessionFilePath } from "core/util/paths.js";
 import { v4 as uuidv4 } from "uuid";
 
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
@@ -59,12 +60,52 @@ function getSessionDir(): string {
 }
 
 /**
- * Get the session file path for the current session
+ * Get the session file path for the current session.
+ * Resolves across per-workspace subdirectories via core's locator.
  */
 export function getSessionFilePath(): string {
   const sessionId = getCurrentSessionId();
+  const found = findSessionFilePath(sessionId);
+  if (found) return found;
+  return path.join(getSessionDir(), `${sessionId}.json`);
+}
+
+/**
+ * Find the most recently modified session file across the flat layout and all
+ * per-workspace subdirectories (Kiro-style layout).
+ */
+function findMostRecentSessionFile(): string | undefined {
   const sessionDir = getSessionDir();
-  return path.join(sessionDir, `${sessionId}.json`);
+  const candidates: { file: string; mtime: number }[] = [];
+
+  const collect = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collect(full);
+      } else if (
+        entry.name.endsWith(".json") &&
+        entry.name !== "sessions.json"
+      ) {
+        try {
+          candidates.push({ file: full, mtime: fs.statSync(full).mtimeMs });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  collect(sessionDir);
+  if (candidates.length === 0) return undefined;
+  candidates.sort((a, b) => b.mtime - a.mtime);
+  return candidates[0].file;
 }
 
 // Singleton for current session management
@@ -300,28 +341,19 @@ export function saveSession(): void {
  */
 export function loadSession(): Session | null {
   try {
-    // For resume, we need to find the most recent session
+    // For resume, find the most recent session across all workspace dirs.
     const sessionDir = getSessionDir();
     if (!fs.existsSync(sessionDir)) {
       return null;
     }
 
-    const files = fs
-      .readdirSync(sessionDir)
-      .filter((f) => f.endsWith(".json") && f !== "sessions.json")
-      .map((f) => ({
-        name: f,
-        path: path.join(sessionDir, f),
-        mtime: fs.statSync(path.join(sessionDir, f)).mtime,
-      }))
-      .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
-
-    if (files.length === 0) {
+    const recentFile = findMostRecentSessionFile();
+    if (!recentFile) {
       return null;
     }
 
     // Load the most recent session
-    const session: Session = JSON.parse(fs.readFileSync(files[0].path, "utf8"));
+    const session: Session = JSON.parse(fs.readFileSync(recentFile, "utf8"));
     // Set this as the current session for future saves
     SessionManager.getInstance().setSession(session);
     return session;
@@ -364,11 +396,8 @@ export function clearSession(): void {
   try {
     const manager = SessionManager.getInstance();
     if (manager.hasSession()) {
-      const sessionFilePath = path.join(
-        getSessionDir(),
-        `${manager.getSessionId()}.json`,
-      );
-      if (fs.existsSync(sessionFilePath)) {
+      const sessionFilePath = findSessionFilePath(manager.getSessionId());
+      if (sessionFilePath && fs.existsSync(sessionFilePath)) {
         fs.unlinkSync(sessionFilePath);
       }
       manager.clear();
@@ -386,11 +415,8 @@ export function hasSession(): boolean {
   if (!manager.hasSession()) {
     return false;
   }
-  const sessionFilePath = path.join(
-    getSessionDir(),
-    `${manager.getSessionId()}.json`,
-  );
-  return fs.existsSync(sessionFilePath);
+  const sessionFilePath = findSessionFilePath(manager.getSessionId());
+  return !!sessionFilePath && fs.existsSync(sessionFilePath);
 }
 
 /**
@@ -459,12 +485,9 @@ export async function listSessions(
     const localSessionsWithPreview: ExtendedSessionMetadata[] = [];
 
     for (const sessionMeta of localSessions) {
-      const sessionFilePath = path.join(
-        getSessionDir(),
-        `${sessionMeta.sessionId}.json`,
-      );
+      const sessionFilePath = findSessionFilePath(sessionMeta.sessionId);
 
-      if (fs.existsSync(sessionFilePath)) {
+      if (sessionFilePath && fs.existsSync(sessionFilePath)) {
         const metadata = getSessionMetadataWithPreview(sessionFilePath);
         if (metadata) {
           localSessionsWithPreview.push({

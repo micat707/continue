@@ -48,6 +48,11 @@ const tabHoverForegroundVar = varWithFallback("foreground"); // --vscode-tab-hov
 const tabSelectedBackgroundVar = varWithFallback("background"); // --vscode-tab-activeBackground
 const tabSelectedForegroundVar = varWithFallback("foreground"); // --vscode-tab-activeForeground
 const tabAccentVar = varWithFallback("accent"); // --vscode-tab-activeBorderTop
+// Kiro's `.tab-bar-item` separator between sessions:
+//   border-right: 1px solid var(--vscode-tab-border, transparent)
+// `varWithFallback("border")` resolves to sideBar/panel border (transparent in
+// most themes), so the separator needs the tab border token explicitly.
+const tabSeparatorVar = "var(--vscode-tab-border, transparent)";
 
 const TabBarContainer = styled.div`
   display: flex;
@@ -82,20 +87,18 @@ const Tab = styled.div<{ isActive: boolean }>`
   color: ${(props) =>
     props.isActive ? tabSelectedForegroundVar : tabForegroundVar};
   cursor: pointer;
-  border: 1px solid ${tabBorderVar};
-  border-bottom: ${(props) =>
-    props.isActive ? "none" : `1px solid ${tabBorderVar}`};
+  /*
+   * Kiro's tab-bar-item only carries a right border, which is the 1px
+   * separator drawn between two sessions. The active tab additionally paints a
+   * 1px accent line along its top edge (Kiro does this with an ::after rule).
+   */
+  border: none;
+  border-right: 1px solid ${tabSeparatorVar};
   user-select: none;
   position: relative;
   transition: background-color 0.2s;
   border-top: ${(props) =>
-    props.isActive ? `1px solid ${tabAccentVar}` : `1px solid ${tabBorderVar}`};
-  &:first-child {
-    border-left: none;
-  }
-  & + & {
-    border-left: none;
-  }
+    props.isActive ? `1px solid ${tabAccentVar}` : "none"};
 
   &:hover {
     background-color: ${(props) =>
@@ -232,6 +235,9 @@ export const TabBar = React.forwardRef<HTMLDivElement, TabBarProps>(
       (state: RootState) => selectActiveSession(state).history.length > 0,
     );
     const tabs = useSelector((state: RootState) => state.tabs.tabs);
+    const loadingSessionId = useSelector(
+      (state: RootState) => state.session.loadingSessionId,
+    );
 
     // Right-click context menu state
     const [menu, setMenu] = useState<{
@@ -434,13 +440,43 @@ export const TabBar = React.forwardRef<HTMLDivElement, TabBarProps>(
 
     useEffect(() => {
       if (!tabs.length) {
+        // During startup restore, tabs can momentarily be empty before
+        // redux-persist rehydrates them. Auto-creating a New Session here
+        // dispatch(newSession()) which OVERWRITES the restored activeSessionId
+        // with a blank session — the "body loads then jumps to empty" jitter.
+        // Wait until the restore gate is cleared before deciding the workspace
+        // genuinely has no tabs.
+        console.log(
+          "[MASK-DBG] TAB-AUTO-CREATE check tabs=0 loading=" +
+            loadingSessionId +
+            " t=" +
+            Math.round(performance.now()),
+        );
+        if (loadingSessionId) return;
         handleNewTab();
       }
-    }, [tabs.map((t) => t.id).join(",")]);
+    }, [tabs.map((t) => t.id).join(","), loadingSessionId]);
 
     const handleTabClick = (id: string) => {
       const targetTab = tabs.find((tab) => tab.id === id);
       if (!targetTab) return;
+
+      console.log(
+        "[GATE] TAB-CLICK tab=" +
+          id.slice(0, 8) +
+          " session=" +
+          String(targetTab.sessionId).slice(0, 8) +
+          " tabIndex=" +
+          tabs.findIndex((t) => t.id === id) +
+          "/" +
+          tabs.length +
+          " gate=" +
+          String(loadingSessionId).slice(0, 8) +
+          " active=" +
+          String(currentSessionId).slice(0, 8) +
+          " t=" +
+          Math.round(performance.now()),
+      );
 
       // Kiro-style switch: activate + highlight in the SAME tick (zero IO).
       // Capture the leaving session BEFORE activation so its snapshot is saved

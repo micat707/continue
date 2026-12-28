@@ -190,8 +190,6 @@ export class ContinueGUIWebviewViewProvider
             : ""
         }
 
-        <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
-
         <script>localStorage.setItem("ide", '"vscode"')</script>
         <script>localStorage.setItem("vsCodeUriScheme", '"${getvsCodeUriScheme()}"')</script>
         <script>localStorage.setItem("extensionVersion", '"${getExtensionVersion()}"')</script>
@@ -207,6 +205,12 @@ export class ContinueGUIWebviewViewProvider
           ) || [],
         )}</script>
         <script>window.isFullScreen = ${isFullScreen}</script>
+
+        <!-- The app module script must come AFTER all window.* assignments:
+             getWorkspacePersistKey() reads window.workspacePaths at load time;
+             running it before the assignment collapses the persist key to
+             root_ws_none and loses the selected session on reopen. -->
+        <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
 
         ${
           edits

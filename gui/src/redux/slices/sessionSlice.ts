@@ -283,6 +283,13 @@ export type SessionState = {
   activeSessionId: string;
   isSessionMetadataLoading: boolean;
   allSessionMetadata: BaseSessionMetadata[];
+  /**
+   * Id of the session whose conversation body is currently being hydrated from
+   * disk. Kiro only focuses a session after `loadSession` resolves; mirroring
+   * that here lets Chat show a loading placeholder instead of the empty-state
+   * ("Let's build") view while a restored session is still on its way.
+   */
+  loadingSessionId: string | null;
 };
 
 const INITIAL_ACTIVE_ID = uuidv4();
@@ -291,6 +298,7 @@ export const INITIAL_SESSION_STATE: SessionState = {
   activeSessionId: INITIAL_ACTIVE_ID,
   isSessionMetadataLoading: false,
   allSessionMetadata: [],
+  loadingSessionId: null,
 };
 
 /**
@@ -1243,6 +1251,25 @@ export const activateSession = createAction<string>("session/activateSession");
  */
 export const hydrateSession = createAction<Session>("session/hydrateSession");
 
+/**
+ * Marks the session whose body is being hydrated from disk. Chat uses this to
+ * show a loading placeholder instead of the empty-state view during startup
+ * restore — Kiro only focuses a session after its body has loaded.
+ */
+export const setSessionLoading = createAction<string | null>(
+  "session/setSessionLoading",
+);
+
+/**
+ * Fired by Chat's layout effect AFTER the loaded session's messages have been
+ * committed to the DOM. This is the real "session opened" event: the loading
+ * gate is only released once the body is actually on screen, so the empty
+ * placeholder never flashes a blank frame before the messages paint.
+ */
+export const markSessionRendered = createAction<string>(
+  "session/markSessionRendered",
+);
+
 /** The currently rendered session. All UI that used to read `state.session`
  *  now reads through this selector (or `selectSessionById`). */
 export const selectActiveSession = (state: RootState): SessionData => {
@@ -1362,6 +1389,75 @@ export const sessionReducer = (
   state: SessionState = INITIAL_SESSION_STATE,
   action: any,
 ): SessionState => {
+  // REHYDRATE fires during PersistGate, BEFORE the first Chat render. Arm the
+  // gate right here so the very first frame shows the loading placeholder
+  // instead of a blank "Let's build" view. Starting it later in a useEffect
+  // (after paint) is what produced the initial blank flash.
+  //
+  // IMPORTANT: intercepting REHYDRATE means this reducer owns restoring the
+  // session slice — the default merge never happens. We MUST copy the
+  // persisted active/last session ids ourselves; otherwise activeSessionId
+  // stays at INITIAL_ACTIVE_ID and reopening always shows a blank New Session.
+  if (action.type === "persist/REHYDRATE") {
+    const inbound = action.payload?.session;
+    if (!inbound) return state;
+    const restoredId: string | undefined = inbound.activeSessionId;
+    const activeId = restoredId || state.activeSessionId;
+    console.log(
+      "[MASK-DBG] REHYDRATE restored=" +
+        restoredId?.slice(0, 8) +
+        " prev=" +
+        state.activeSessionId.slice(0, 8) +
+        " t=" +
+        Math.round(performance.now()),
+    );
+    return {
+      ...state,
+      activeSessionId: activeId,
+      sessions: state.sessions[activeId]
+        ? state.sessions
+        : { ...state.sessions, [activeId]: createSessionData(activeId) },
+      loadingSessionId: restoredId || state.loadingSessionId,
+    };
+  }
+
+  // Pure global loading flag — does not touch any per-session slot, so the
+  // inner (flat) reducer is deliberately bypassed here.
+  if (action.type === setSessionLoading.type) {
+    console.log(
+      "[GATE] OPEN id=" +
+        String(action.payload).slice(0, 8) +
+        " prevGate=" +
+        String(state.loadingSessionId).slice(0, 8) +
+        " active=" +
+        state.activeSessionId.slice(0, 8) +
+        " t=" +
+        Math.round(performance.now()),
+    );
+    return { ...state, loadingSessionId: action.payload as string | null };
+  }
+
+  // "Session opened" event from Chat's layout effect: the body is committed.
+  // Release the gate only if it still belongs to this session (a newer tab
+  // switch may have taken over the loading slot in the meantime).
+  if (action.type === markSessionRendered.type) {
+    const id = action.payload as string;
+    const match = state.loadingSessionId === id;
+    console.log(
+      "[GATE] RELEASE-ATTEMPT id=" +
+        id.slice(0, 8) +
+        " gate=" +
+        String(state.loadingSessionId).slice(0, 8) +
+        " match=" +
+        (match ? "yes" : "NO(GATE-STUCK)") +
+        " t=" +
+        Math.round(performance.now()),
+    );
+    return state.loadingSessionId === id
+      ? { ...state, loadingSessionId: null }
+      : state;
+  }
+
   // Pure active-session switch for tab clicks. Zero IO, zero data mutation:
   // the target's own history/isStreaming/streamAborters stay exactly as they
   // were (including a background stream that is still running). If the tab

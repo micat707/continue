@@ -19,6 +19,7 @@ import {
   setHasReasoningEnabled,
   setIsSessionMetadataLoading,
   setMode,
+  setSessionLoading,
 } from "../redux/slices/sessionSlice";
 import { setTTSActive } from "../redux/slices/uiSlice";
 
@@ -128,6 +129,15 @@ function ParallelListeners() {
 
       try {
         bootPerf("GUI: initialLoadConfig request START");
+        // Gate the chat UI from the FIRST frame of startup restore. The
+        // persisted active session's body is not in memory yet, so without
+        // this the chat briefly renders the empty "Let's build" view (or a
+        // stale empty session slot) before the disk body arrives — the
+        // "flash blank then jump back" jitter. Keep the loading placeholder
+        // up until loadSession below hydrates the real body.
+        if (initialSessionId) {
+          dispatch(setSessionLoading(initialSessionId));
+        }
         dispatch(setIsSessionMetadataLoading(true));
         dispatch(setConfigLoading(true));
         const result = await ideMessenger.request(
@@ -147,11 +157,26 @@ function ParallelListeners() {
             loadSession({
               sessionId: initialSessionId,
               saveCurrentSession: false,
+              // Startup restore: the active id came from localStorage but its
+              // body is not in memory yet. `hydrateOnly` skips the
+              // `alreadyActive` short-circuit so the disk read actually happens
+              // instead of being deferred to the metadata-preload polling.
+              hydrateOnly: true,
             }),
           );
           bootPerf("GUI: initial loadSession done");
         }
       } finally {
+        // The loading gate is released purely by events:
+        //   - useAutoScroll's settle event (body height stopped growing), for
+        //     both populated and empty sessions;
+        //   - loadSession's catch, if the disk read fails.
+        // Do NOT release it on a timer here: loadSession resolving (t≈3.0s)
+        // happens while the body is still rendering (823→1448→1504), so any
+        // release from this finally drops the mask ~500ms too early and the
+        // user sees the layout jump. No fixed-time fallback is needed — the
+        // settle effect mounts with Chat in every case, so the event always
+        // arrives.
         initialLoadInFlightRef.current = false;
       }
     }

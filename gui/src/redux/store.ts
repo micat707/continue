@@ -38,10 +38,12 @@ const rootReducer = combineReducers({
 
 const saveSubsetFilters = [
   createFilter("session", [
-    // Multi-session store: persist only serializable, authoritative fields.
-    // `sessions` histories keep the live view intact across webview reloads;
-    // AbortControllers are stripped by `sessionAborterTransform` below.
-    "sessions",
+    // Hybrid approach (Kiro-style persistence + Continue's in-memory warmth):
+    // Persist ONLY UI reference state. Conversation bodies live on disk and are
+    // reloaded via `history/load` + `preloadSessions` on startup. Never cache
+    // the full `sessions` histories here, otherwise deleting a session on disk
+    // gets "resurrected" by a stale localStorage copy, and localStorage can
+    // blow past its 5-10MB quota with many sessions.
     "activeSessionId",
     "lastSessionId",
   ]),
@@ -91,7 +93,22 @@ const sessionAborterTransform = {
   },
 };
 
-const migrations: MigrationManifest = {
+export const migrations: MigrationManifest = {
+  // v3: stop persisting full conversation bodies in localStorage. Only UI
+  // reference state (active/last session ids) survives; histories are reloaded
+  // from disk on startup. Drop the stale cached `sessions` so a session deleted
+  // on disk cannot be resurrected by the old cache.
+  "3": (state) => {
+    const old = state as any;
+    const session = old?.session ?? {};
+    return {
+      ...old,
+      session: {
+        activeSessionId: session.activeSessionId ?? "",
+        lastSessionId: session.lastSessionId,
+      },
+    };
+  },
   // v2: state.session changed from a flat session object to a multi-session
   // store ({ sessions, activeSessionId, ... }). Old persisted flat fields are
   // incompatible; drop them and let initialState/loadLastSession rebuild.
@@ -183,20 +200,20 @@ try {
 }
 
 const persistConfig = {
-  version: 2,
+  version: 3,
   key: workspacePersistKey,
   storage,
   transforms: [...saveSubsetFilters, sessionAborterTransform as any],
   stateReconciler: autoMergeLevel2,
   migrate: createMigrate(migrations, { debug: false }),
-  // redux-persist defaults throttle to 0: after EVERY dispatch it synchronously
-  // JSON.stringifies all persisted state (here: every session's full history)
-  // and calls localStorage.setItem in the same tick. A tab switch dispatches
-  // 4-5 actions in a row (setActiveTab / activateSession / handleSessionChange /
-  // saveCurrentSession / hydrateSession), so that full serialization used to
-  // run 4-5 times inside the click — the UI froze for seconds on long chats.
-  // Throttling coalesces the burst into a single write within 1s.
-  throttle: 1000,
+  // v3 persists ONLY UI references (activeSessionId / lastSessionId, tabs,
+  // preferences) — no conversation bodies — so a full serialization is tiny.
+  // Keep throttle at 0 so every state change is written synchronously: with a
+  // 1s throttle, switching sessions and closing the webview within that window
+  // lost the new activeSessionId, so reopening restored the previous session.
+  // The old freeze came from serializing every session's full history, which
+  // is no longer persisted.
+  throttle: 0,
 };
 
 const persistedReducer = persistReducer<ReturnType<typeof rootReducer>>(

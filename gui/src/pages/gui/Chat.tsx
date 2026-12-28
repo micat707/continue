@@ -21,6 +21,8 @@ import { Button, lightGray, vscBackground } from "../../components";
 import { useFindWidget } from "../../components/find/FindWidget";
 import TimelineItem from "../../components/gui/TimelineItem";
 import { NewSessionButton } from "../../components/mainInput/belowMainInput/NewSessionButton";
+import { ContextItemsPeek } from "../../components/mainInput/belowMainInput/ContextItemsPeek";
+import { RulesPeek } from "../../components/mainInput/belowMainInput/RulesPeek";
 import ThinkingBlockPeek from "../../components/mainInput/belowMainInput/ThinkingBlockPeek";
 import ContinueInputBox from "../../components/mainInput/ContinueInputBox";
 import { useOnboardingCard } from "../../components/OnboardingCard";
@@ -47,6 +49,7 @@ import {
 import {
   cancelToolCall,
   ChatHistoryItemWithMessageId,
+  markSessionRendered,
   newSession,
   updateToolCallOutput,
 } from "../../redux/slices/sessionSlice";
@@ -152,6 +155,16 @@ export function Chat() {
   );
   const activeSessionId = useAppSelector(
     (state) => selectActiveSession(state).id,
+  );
+  // Kiro-style focus gate: while a session body is being read from disk, don't
+  // render the empty-state view. Otherwise the chat flashes a blank "Let's
+  // build" screen before the real conversation arrives. Intentionally do NOT
+  // require `loadingSessionId === activeSessionId`: during startup the active
+  // id can briefly point at an empty slot while the restored body is still in
+  // flight (the "blank then jump back" jitter). Any in-flight hydration with
+  // an empty current history must be covered by the placeholder.
+  const isSessionHydrating = useAppSelector(
+    (state) => state.session.loadingSessionId !== null,
   );
   const [stepsOpen] = useState<(boolean | undefined)[]>([]);
   const mainTextInputRef = useRef<HTMLInputElement>(null);
@@ -266,7 +279,161 @@ export function Chat() {
     return isJetBrains();
   }, []);
 
-  useAutoScroll(stepsDivRef, history, isStreaming, activeSessionId);
+  // "Session opened" event: release the loading gate only when the restored
+  // body's height has settled (markdown/code/tool cards finished growing).
+  // useAutoScroll calls this after a quiet period with no height growth, so
+  // the placeholder covers the whole load+layout window — no blank frame and
+  // no mid-load height jump. Use the CURRENT gate id (via ref), not the
+  // sessionId argument: during startup the rendered id can briefly differ
+  // from the restored gate id, and we must release exactly the gate we armed.
+  const loadingSessionId = useAppSelector(
+    (state) => state.session.loadingSessionId,
+  );
+  const gateIdRef = useRef(loadingSessionId);
+  gateIdRef.current = loadingSessionId;
+  const onSessionSettled = useCallback(
+    (_id: string) => {
+      const gateId = gateIdRef.current;
+      // The settle event itself is the "body is ready" signal: useAutoScroll
+      // re-arms its timer whenever history.length changes, so if the disk body
+      // arrives late the settle is pushed back until it has actually rendered.
+      // For a genuinely empty session, settle means "no body is coming", so we
+      // must release here too — otherwise the gate sticks on a blank session
+      // forever (the ParallelListeners fallback only knows the startup id).
+      console.log(
+        "[GATE] SETTLE-EVENT settledId=" +
+          _id.slice(0, 8) +
+          " gateRef=" +
+          String(gateId).slice(0, 8) +
+          " t=" +
+          Math.round(performance.now()),
+      );
+      if (gateId) {
+        const el = stepsDivRef.current;
+        console.log(
+          "[MASK-DBG] RELEASE gate=" +
+            gateId.slice(0, 8) +
+            " t=" +
+            Math.round(performance.now()) +
+            " msgs=" +
+            (el?.querySelectorAll("[id^=msg-]").length ?? -1) +
+            " h=" +
+            (el?.scrollHeight ?? -1) +
+            " st=" +
+            (el?.scrollTop ?? -1),
+        );
+        dispatch(markSessionRendered(gateId));
+      } else {
+        console.log(
+          "[MASK-DBG] RELEASE skipped (no gate) t=" +
+            Math.round(performance.now()),
+        );
+      }
+    },
+    [dispatch],
+  );
+  useAutoScroll(
+    stepsDivRef,
+    history,
+    isStreaming,
+    activeSessionId,
+    onSessionSettled,
+  );
+
+  // ---- [MASK-DBG] jitter diagnostics ------------------------------------
+  // Track activeSessionId changes so we can see whether the body jumps to a
+  // different (blank) session right after load.
+  const dbgActiveRef = useRef(activeSessionId);
+  useEffect(() => {
+    if (dbgActiveRef.current !== activeSessionId) {
+      console.log(
+        "[MASK-DBG] ACTIVE " +
+          dbgActiveRef.current?.slice(0, 8) +
+          " -> " +
+          activeSessionId?.slice(0, 8) +
+          " t=" +
+          Math.round(performance.now()) +
+          " msgs=" +
+          history.length,
+      );
+      dbgActiveRef.current = activeSessionId;
+    }
+  }, [activeSessionId, history.length]);
+
+  // When the mask is removed (hydrating true -> false), sample the DOM for 2s
+  // and log any height/scroll/message changes. If anything changes after the
+  // mask is gone, that IS the visible jitter.
+  const wasHydratingRef = useRef(false);
+  useEffect(() => {
+    const was = wasHydratingRef.current;
+    wasHydratingRef.current = isSessionHydrating;
+    if (!was || isSessionHydrating) return;
+
+    const el = stepsDivRef.current;
+    if (!el) return;
+    const t0 = performance.now();
+    const samples: string[] = [];
+    let n = 0;
+    const iv = window.setInterval(() => {
+      const h = el.scrollHeight;
+      const st = Math.round(el.scrollTop);
+      const m = el.querySelectorAll("[id^=msg-]").length;
+      samples.push(
+        "+" +
+          Math.round(performance.now() - t0) +
+          "ms h=" +
+          h +
+          " st=" +
+          st +
+          " m=" +
+          m,
+      );
+      if (++n >= 20) {
+        window.clearInterval(iv);
+        console.log(
+          "[MASK-DBG] AFTER-RELEASE-SAMPLES:\n  " + samples.join("\n  "),
+        );
+      }
+    }, 100);
+    return () => window.clearInterval(iv);
+  }, [isSessionHydrating]);
+  // ---- end diagnostics --------------------------------------------------
+
+  // [GATE] Watchdog: log every gate transition and, if the gate stays open for
+  // more than a few seconds, keep saying so — that is the proof (from the
+  // startup log alone) that the chat is stuck on the loading mask.
+  useEffect(() => {
+    console.log(
+      "[GATE] STATE hydrating=" +
+        isSessionHydrating +
+        " gate=" +
+        String(loadingSessionId).slice(0, 8) +
+        " active=" +
+        String(activeSessionId).slice(0, 8) +
+        " msgs=" +
+        history.length +
+        " t=" +
+        Math.round(performance.now()),
+    );
+    if (!isSessionHydrating || !loadingSessionId) return;
+    let elapsed = 0;
+    const timer = window.setInterval(() => {
+      elapsed += 1000;
+      console.log(
+        "[GATE] STILL-LOADING " +
+          elapsed +
+          "ms gate=" +
+          loadingSessionId.slice(0, 8) +
+          " active=" +
+          String(activeSessionId).slice(0, 8) +
+          " msgs=" +
+          history.length +
+          " t=" +
+          Math.round(performance.now()),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isSessionHydrating, loadingSessionId, activeSessionId, history.length]);
 
   const [showSessionList, setShowSessionList] = useState(false);
   // A tab switch (or a session chosen from the list) dismisses the panel, so
@@ -509,41 +676,62 @@ export function Chat() {
 
       if (message.role === "user") {
         return (
-          <div className="kiro-user-row">
-            <div
-              className={`kiro-user-bubble${
-                isStreaming && isLastUserInput(index)
-                  ? "kiro-user-bubble--streaming"
-                  : ""
-              }`}
-            >
-              <ContinueInputBox
-                onEnter={(newEditorState, modifiers) => {
-                  // The bubble IS the user's own message rendered as an
-                  // editable input. Its Send appends the text as a NEW message
-                  // (index === undefined → appended at history.length, exactly
-                  // like the main composer), so nothing is ever deleted: the
-                  // existing reply stays and the new answer is streamed below.
-                  //
-                  // The bubble's editor is deliberately NOT passed as
-                  // editorToClearOnSend — sendInput would clearContent() and
-                  // blank out the user's own rendered message.
-                  if (!editorStateToPlainText(newEditorState)) {
-                    return;
-                  }
-                  sendInput(newEditorState, modifiers, undefined);
-                }}
-                isLastUserInput={isLastUserInput(index)}
-                isMainInput={false}
-                editorState={editorState ?? item.message.content}
-                contextItems={contextItems}
-                appliedRules={
-                  index === firstUserMessageIndex ? appliedRules : undefined
-                }
-                inputId={message.id}
-              />
+          <>
+            <div className="kiro-user-row">
+              <div
+                className={`kiro-user-bubble${
+                  isStreaming && isLastUserInput(index)
+                    ? "kiro-user-bubble--streaming"
+                    : ""
+                }`}
+              >
+                <ContinueInputBox
+                  onEnter={(newEditorState, modifiers) => {
+                    // The bubble IS the user's own message rendered as an
+                    // editable input. Its Send appends the text as a NEW message
+                    // (index === undefined → appended at history.length, exactly
+                    // like the main composer), so nothing is ever deleted: the
+                    // existing reply stays and the new answer is streamed below.
+                    //
+                    // The bubble's editor is deliberately NOT passed as
+                    // editorToClearOnSend — sendInput would clearContent() and
+                    // blank out the user's own rendered message.
+                    if (!editorStateToPlainText(newEditorState)) {
+                      return;
+                    }
+                    sendInput(newEditorState, modifiers, undefined);
+                  }}
+                  isLastUserInput={isLastUserInput(index)}
+                  isMainInput={false}
+                  editorState={editorState ?? item.message.content}
+                  inputId={message.id}
+                />
+              </div>
             </div>
-          </div>
+            {/* Kiro renders "Included Steering" as a sibling OUTSIDE the user
+              bubble (see kiro_ref/steering_dom.html), not inside its fit-content
+              column. Keeping it inside made the wide steering-outcome row
+              (file chip ~322px) stretch the bubble past the text line (~226px)
+              and leave an empty gap to the right of the message. */}
+            {/* `!!` is required: without it the condition evaluates to the
+              NUMBER 0 when both lists are empty (appliedRules.length /
+              contextItems.length), and React renders a literal "0" text node
+              right after the user bubble. */}
+            {!!(
+              (index === firstUserMessageIndex && appliedRules?.length) ||
+              contextItems?.length
+            ) && (
+              <div className="kiro-user-peek">
+                {index === firstUserMessageIndex && (
+                  <RulesPeek appliedRules={appliedRules} />
+                )}
+                <ContextItemsPeek
+                  contextItems={contextItems}
+                  isCurrentContextPeek={isLastUserInput(index)}
+                />
+              </div>
+            )}
+          </>
         );
       }
 
@@ -677,7 +865,7 @@ export function Chat() {
 
       <StepsDiv
         ref={stepsDivRef}
-        className={`kiro-chat-scroll pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll`}
+        className={`kiro-chat-scroll ${isSessionHydrating ? "kiro-chat-scroll--settling" : ""} pb-[8px] pt-[8px] ${showScrollbar ? "thin-scrollbar" : "no-scrollbar"} min-h-0 min-w-0 flex-1 overflow-y-scroll`}
       >
         <DeprecationBanner dismissable={true} />
         {highlights}
@@ -700,6 +888,20 @@ export function Chat() {
         {history.length === 0 && (
           <WelcomeView showOnboardingCard={onboardingCard.show} />
         )}
+
+        {/* React session-loading mask (Kiro-style). Always mounted so the
+            opacity fade can play; `data-visible` drives it. While settling,
+            the CSS hides all sibling body content and this fixed overlay
+            covers the screen with a spinner. The body underneath finishes
+            rendering off-screen, then settles -> gate clears -> fade out. */}
+        <div
+          className="kiro-session-loading-overlay"
+          data-visible={isSessionHydrating ? "true" : "false"}
+          aria-hidden={!isSessionHydrating}
+        >
+          <div className="kiro-session-loading-spinner" />
+          <span>Loading</span>
+        </div>
       </StepsDiv>
       <div className={"kiro-chat-input relative z-10 w-full min-w-0 shrink-0"}>
         <ContinueInputBox

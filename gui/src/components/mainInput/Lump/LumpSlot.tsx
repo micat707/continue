@@ -4,6 +4,8 @@ import clsx from "clsx";
 import { useAppSelector } from "../../../redux/hooks";
 import {
   selectApplyStatesForCurrentSession,
+  selectConfirmationRequiredApplyStates,
+  selectPendingToolCalls,
   selectToolCallsByStatus,
 } from "../../../redux/selectors/selectToolCalls";
 
@@ -49,11 +51,22 @@ export function LumpSlot({ children }: { children: ReactNode }) {
   const generatedToolCalls = useAppSelector((state) =>
     selectToolCallsByStatus(state, "generated"),
   );
+  // A DeepAgent HITL approval (deepAgentInterrupt) may not produce a
+  // toolCallState, so include the confirmation selectors too: keeping `busy`
+  // true across the whole approval keeps the reserved height pinned so the
+  // composer (and therefore the chat viewport) never shrinks while the card
+  // is up, then grows back when it is dismissed.
+  const pendingToolCalls = useAppSelector(selectPendingToolCalls);
+  const pendingConfirmations = useAppSelector(
+    selectConfirmationRequiredApplyStates,
+  );
   const busy =
     isStreaming ||
     busyApply ||
     callingToolCalls.length > 0 ||
-    generatedToolCalls.length > 0;
+    generatedToolCalls.length > 0 ||
+    pendingToolCalls.length > 0 ||
+    pendingConfirmations.length > 0;
 
   // The ResizeObserver callback below is registered once; read `busy` through
   // a ref so the high-water logic always sees the current value.

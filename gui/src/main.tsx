@@ -42,6 +42,18 @@ bootPerf("GUI: module evaluated (bundle parsed)");
   );
   bootPerf("GUI: root.render called");
 
+  // Flush pending persistence when the webview is hidden/closed. Even with
+  // throttle:0 this guards against a write scheduled in the same tick as the
+  // close; `flush()` forces redux-persist to commit synchronously so the next
+  // open restores the exact session the user was on.
+  const flushPersist = () => {
+    if (persistor.getState().bootstrapped) void persistor.flush();
+  };
+  window.addEventListener("pagehide", flushPersist);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushPersist();
+  });
+
   // PersistGate rehydration is often the slowest boot step (parsing the full
   // persisted sessions history from localStorage). Mark when it unblocks.
   const unsub = persistor.subscribe(() => {

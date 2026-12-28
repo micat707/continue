@@ -1,7 +1,9 @@
 import {
   hydrateSession,
+  markSessionRendered,
   selectActiveSession,
   selectSessionById,
+  setSessionLoading,
 } from "../slices/sessionSlice";
 import { createAsyncThunk, unwrapResult } from "@reduxjs/toolkit";
 import { BaseSessionMetadata, ChatMessage, Session } from "core";
@@ -45,9 +47,15 @@ export const refreshSessionMetadata = createAsyncThunk<
   },
   ThunkApiType
 >("session/refreshMetadata", async ({ offset, limit }, { dispatch, extra }) => {
+  // Kiro's session list only shows sessions for the current workspace
+  // (it lists only the current workspace's hash directory). Match that by
+  // filtering history/list to this workspace instead of returning sessions
+  // from every workspace ever opened.
+  const workspaceDirectory = (window as any).workspacePaths?.[0] || "";
   const result = await extra.ideMessenger.request("history/list", {
     limit,
     offset,
+    workspaceDirectory,
   });
   if (result.status === "error") {
     throw new Error(result.error);
@@ -154,6 +162,24 @@ export const loadSession = createAsyncThunk<
       cached.history.length > 0 ||
       (cached.id === sessionId && cached.title !== NEW_SESSION_TITLE);
     const alreadyActive = selectActiveSession(getState()).id === sessionId;
+    console.log(
+      "[GATE] loadSession id=" +
+        sessionId.slice(0, 8) +
+        " hydrateOnly=" +
+        !!hydrateOnly +
+        " cachedHist=" +
+        cached.history.length +
+        " cachedTitle=" +
+        (cached.title === NEW_SESSION_TITLE ? "NEW" : "set") +
+        " hasCachedData=" +
+        hasCachedData +
+        " alreadyActive=" +
+        alreadyActive +
+        " gate=" +
+        String(getState().session.loadingSessionId).slice(0, 8) +
+        " t=" +
+        Math.round(performance.now()),
+    );
     if (hasCachedData || (!hydrateOnly && alreadyActive)) {
       if (!hydrateOnly) {
         dispatch(
@@ -165,18 +191,55 @@ export const loadSession = createAsyncThunk<
           } as Session),
         );
       }
+      console.log(
+        "[GATE] loadSession EARLY-RETURN id=" +
+          sessionId.slice(0, 8) +
+          " (no gate opened by this call) t=" +
+          Math.round(performance.now()),
+      );
       return;
     }
 
-    const session = await getSession(extra.ideMessenger, sessionId);
-    tabPerf(
-      `loadSession: history/load IPC returned (${session.history.length} msgs)`,
-    );
-    dispatch(hydrateOnly ? hydrateSession(session) : newSession(session));
+    // The body is not in memory yet. Gate the chat UI so it shows a loading
+    // placeholder instead of an empty "Let's build" screen while the disk read
+    // is in flight — Kiro only focuses a session after loadSession resolves.
+    dispatch(setSessionLoading(sessionId));
+    try {
+      const session = await getSession(extra.ideMessenger, sessionId);
+      console.log(
+        "[GATE] loadSession HYDRATED id=" +
+          sessionId.slice(0, 8) +
+          " msgs=" +
+          session.history.length +
+          " t=" +
+          Math.round(performance.now()),
+      );
+      tabPerf(
+        `loadSession: history/load IPC returned (${session.history.length} msgs)`,
+      );
+      dispatch(hydrateOnly ? hydrateSession(session) : newSession(session));
 
-    // Restore selected chat model from session, if present
-    if (session.chatModelTitle) {
-      void dispatch(selectChatModelForProfile(session.chatModelTitle));
+      // Restore selected chat model from session, if present
+      if (session.chatModelTitle) {
+        void dispatch(selectChatModelForProfile(session.chatModelTitle));
+      }
+      // NOTE: the loading gate is NOT cleared here. Chat's layout effect fires
+      // `markSessionRendered` once these messages are actually committed to the
+      // DOM, which is the real "session opened" event. Clearing here would drop
+      // the gate one React commit too early and flash a blank frame.
+    } catch (err) {
+      // Failure path: nothing will render, so release the gate ourselves with
+      // the same id-guarded event Chat uses (no blank frame to protect here).
+      console.log(
+        "[GATE] loadSession ERROR id=" +
+          sessionId.slice(0, 8) +
+          " err=" +
+          String(err) +
+          " t=" +
+          Math.round(performance.now()),
+      );
+      dispatch(markSessionRendered(sessionId));
+      throw err;
     }
   },
 );

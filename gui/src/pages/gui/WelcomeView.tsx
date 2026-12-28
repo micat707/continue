@@ -51,14 +51,14 @@ export function WelcomeView({
             className="kiro-face-head"
             cx="12"
             cy="12"
-            r="12"
+            r="11.25"
             fill="#fff"
           />
           <circle
             className="kiro-face-border"
             cx="12"
             cy="12"
-            r="12.75"
+            r="11.25"
             fill="none"
             stroke="#000"
             strokeWidth="1.5"

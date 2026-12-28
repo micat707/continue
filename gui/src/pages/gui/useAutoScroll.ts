@@ -13,14 +13,18 @@ const PROGRAMMATIC_WINDOW_MS = 250;
 /** Gap between the newest content and the composer / floating approval card. */
 const SAFE_GAP_PX = 20;
 /** Default bottom band (above the composer) that is NEVER writable by the
- *  streaming content: the floating review-changes / tool-call / summary card
- *  lives in this zone. So by default the content stream stops SAFE_GAP_PX above
- *  the CARD's top edge and is never written behind the card. When an actual
- *  card is taller than this, the band grows to the measured height (and only
- *  grows — it never shrinks back below RESERVE_PX), so a taller card causes at
- *  most a tiny one-time settle, never the big "shove up" we used to get when
- *  the band was only created after the card mounted. */
-const RESERVE_PX = 140;
+ *  streaming content: the floating approval / review-changes / tool-call /
+ *  summary card lives in this zone. Sized to fit a typical DeepAgent approval
+ *  card (command description clamped to 3 lines in ReviewChangesCard, so the
+ *  card height is capped at ~226px) so the band is ALREADY tall enough before
+ *  the card appears — the card fills the reserved space instead of pushing the
+ *  conversation up, and leaving it does not let the conversation drop back down.
+ *  The band is a per-session high-water mark: it only ever grows (for an
+ *  unusually tall card) and never shrinks, so content never moves when cards
+ *  come and go. Sized at 232 so paddingBottom starts at 252px (>= 226+4+20),
+ *  avoiding the delayed band jump that caused a visible second pin when the
+ *  approval card mounted. */
+const RESERVE_PX = 232;
 /** Ignore height changes while an expand/collapse reveal animation is running. */
 const INTERACTION_MUTE_MS = 300;
 
@@ -49,12 +53,19 @@ export const useAutoScroll = (
   history: ChatHistoryItemWithMessageId[],
   isStreaming?: boolean,
   sessionId?: string,
+  /** Called once the restored body's height has settled (markdown/tool cards
+   *  finished growing). Chat uses it to release the loading gate. */
+  onSettled?: (id: string) => void,
 ) => {
   const numUserMsgs = useMemo(() => getNumUserMsgs(history), [history.length]);
   // Keep the latest streaming flag reachable from the observer callbacks,
   // which are installed once and must not be torn down on every chunk.
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
+  // Keep the settle callback reachable without re-arming the effect on every
+  // render (its identity changes each render in Chat).
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
   // Shared with the session-snap layout effect so a programmatic snap there is
   // not mistaken for a user scroll-up (which would flip `follow` off and stop
   // later pins while the loaded messages finish laying out).
@@ -80,14 +91,22 @@ export const useAutoScroll = (
     let lastScrollHeight = elem.scrollHeight;
     let lastClientHeight = elem.clientHeight;
 
-    // Constant bottom band. The newest content ALWAYS stops at least SAFE_GAP_PX
-    // above the composer, and (because the floating approval card occupies the
-    // RESERVE_PX zone above the composer) it is effectively kept SAFE_GAP_PX
-    // above the card's top edge too. The band is the max of the card's measured
-    // height and RESERVE_PX, so a tall (multi-file) card grows the band instead
-    // of being covered, but the band never drops below RESERVE_PX — content
-    // never writes into the card zone, and a card never shoves the conversation
-    // up because the zone was already reserved from the very start.
+    // Per-session high-water bottom band. The newest content ALWAYS stops at
+    // least SAFE_GAP_PX above the composer, and the floating approval / review
+    // card lives in the RESERVE_PX zone above it. The band is MONOTONIC — it
+    // starts at RESERVE_PX + SAFE_GAP_PX (already tall enough for a typical
+    // approval card), grows only if an unusually tall card shows up, and NEVER
+    // shrinks back while this session is open (effect re-runs on session
+    // switch, resetting the high-water). Because paddingBottom never changes
+    // when a card appears/disappears, scrollHeight stays constant, so neither
+    // `maybeFollow` pinning nor browser scrollTop clamping ever moves the
+    // conversation up or down around an approval card.
+    // Seed from the paddingBottom already on the element: this effect re-runs
+    // on every history.length change, so re-seeding from RESERVE_PX alone would
+    // shrink a high-water band that grew for a tall card earlier in the session.
+    const seededBand =
+      (Number.parseInt(elem.style.paddingBottom, 10) || 0) - SAFE_GAP_PX;
+    let bandHighWater = Math.max(RESERVE_PX, seededBand);
     const recomputeBand = () => {
       const stripEl = elem.parentElement?.querySelector(
         ".kiro-chat-input .kiro-lump",
@@ -95,7 +114,8 @@ export const useAutoScroll = (
       const measured = stripEl
         ? Math.ceil(stripEl.getBoundingClientRect().height) + 4
         : 0;
-      const next = Math.max(measured, RESERVE_PX) + SAFE_GAP_PX;
+      if (measured > bandHighWater) bandHighWater = measured;
+      const next = bandHighWater + SAFE_GAP_PX;
       // Quantize + hysteresis: a 1px measurement wobble must not toggle
       // paddingBottom and re-trigger the observers every frame.
       const quantized = Math.ceil(next / 4) * 4;
@@ -112,18 +132,25 @@ export const useAutoScroll = (
         const before = elem.style.paddingBottom;
         recomputeBand();
         if (elem.style.paddingBottom !== before) {
+          const stripEl = elem.parentElement?.querySelector(
+            ".kiro-chat-input .kiro-lump",
+          ) as HTMLElement | null;
+          const lumpH = stripEl
+            ? Math.round(stripEl.getBoundingClientRect().height)
+            : -1;
           console.log(
             "[tabScroll] band update",
             reason,
             before || "0px",
             "→",
             elem.style.paddingBottom,
+            `lumpH=${lumpH} st=${elem.scrollTop} sh=${elem.scrollHeight}`,
           );
         }
       }, 120);
     };
     recomputeBand();
-    console.log("[tabScroll] PROBE BUILD jitter-v25");
+    console.log("[tabScroll] PROBE BUILD jitter-v28");
     console.log(
       "[tabScroll] effect setup",
       `st=${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
@@ -189,7 +216,8 @@ export const useAutoScroll = (
         jitterFrame = 0;
         console.log(
           "[tabScroll] jitter-summary",
-          `changes=${jitterChanges} st=${minSt}..${maxSt} sh=${minSh}..${maxSh}`,
+          `changes=${jitterChanges} st=${minSt}..${maxSt} (Δ${maxSt - minSt})`,
+          `sh=${minSh}..${maxSh} (Δ${maxSh - minSh})`,
         );
       }
     };
@@ -199,7 +227,7 @@ export const useAutoScroll = (
       interactionMutedUntilRef.current = now + INTERACTION_MUTE_MS;
       jitterUntil = now + 800;
       console.log(
-        "[tabScroll] mute expand",
+        "[tabScroll] mute toggle",
         reason,
         `${INTERACTION_MUTE_MS}ms`,
       );
@@ -212,7 +240,40 @@ export const useAutoScroll = (
       jitterFrame = requestAnimationFrame(jitterProbe);
     };
 
+    // Attribute any significant growth of the message body (scrollHeight minus
+    // reserved paddingBottom) to the specific child element(s) that grew, so
+    // logs can distinguish "the approval box pushed content" from "a new
+    // message / tool card genuinely grew the body".
+    let lastBodyAttributionAt = 0;
+    let lastAttributedBodyH = 0;
+    const attributeBodyGrowth = () => {
+      const pb = Number.parseInt(elem.style.paddingBottom, 10) || 0;
+      const bodyH = elem.scrollHeight - pb;
+      const now = performance.now();
+      if (now - lastBodyAttributionAt < 300) return;
+      if (bodyH - lastAttributedBodyH < 24) return;
+      lastBodyAttributionAt = now;
+      lastAttributedBodyH = bodyH;
+      const kids = Array.from(elem.children)
+        .map((child, i) => {
+          const h = Math.round(child.getBoundingClientRect().height);
+          const cls =
+            (typeof child.className === "string" ? child.className : "")
+              .split(/\s+/)
+              .slice(0, 3)
+              .join(".") || "(no-class)";
+          return `${i}:${child.tagName.toLowerCase()}.${cls}=${h}`;
+        })
+        .filter((s) => !s.endsWith("=0"));
+      console.log(
+        "[tabScroll] body-grow-src",
+        `bodyH=${bodyH} pb=${pb} st=${elem.scrollTop} ch=${elem.clientHeight}`,
+        kids.slice(-8).join(" | "),
+      );
+    };
+
     const maybeFollow = (reason: string) => {
+      attributeBodyGrowth();
       const muted = performance.now() < interactionMutedUntilRef.current;
       const streamingNow = !!isStreamingRef.current;
       const contentGrew = elem.scrollHeight > lastScrollHeight;
@@ -247,13 +308,27 @@ export const useAutoScroll = (
           // guarantees the scroll event lands immediately (well inside the
           // programmatic window).
           const stBefore = elem.scrollTop;
+          const pb = Number.parseInt(elem.style.paddingBottom, 10) || 0;
+          const stripEl = elem.parentElement?.querySelector(
+            ".kiro-chat-input .kiro-lump",
+          ) as HTMLElement | null;
+          const lumpH = stripEl
+            ? Math.round(stripEl.getBoundingClientRect().height)
+            : -1;
+          const composerH = Math.round(
+            (
+              elem.parentElement?.querySelector(
+                ".kiro-chat-input",
+              ) as HTMLElement | null
+            )?.getBoundingClientRect().height ?? -1,
+          );
           elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
           programmaticUntilRef.current =
             performance.now() + PROGRAMMATIC_WINDOW_MS;
           console.log(
             "[tabScroll] pin",
             reason,
-            `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} session=${sessionId?.slice(0, 8)}`,
+            `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} pb=${pb} bodyH=${elem.scrollHeight - pb} lumpH=${lumpH} composerH=${composerH} session=${sessionId?.slice(0, 8)}`,
           );
           debug(reason, "pin", {
             sh: elem.scrollHeight,
@@ -313,14 +388,35 @@ export const useAutoScroll = (
           ),
       );
       if (expanded) {
-        const attr = records.find(
+        const rec = records.find(
           (record) =>
             record.type === "attributes" &&
             ["data-open", "aria-expanded", "hidden"].includes(
               record.attributeName ?? "",
             ),
-        )?.attributeName;
-        armJitterProbe(`attr:${attr}`);
+        );
+        const attr = rec?.attributeName;
+        const target = rec?.target as HTMLElement | undefined;
+        const oldVal = rec?.oldValue ?? "?";
+        const newVal = target?.getAttribute(attr ?? "") ?? "(removed)";
+        // data-open / aria-expanded "false" = collapsing; "true" = expanding.
+        const collapse =
+          attr === "hidden" ? newVal !== "(removed)" : newVal === "false";
+        const tag = target?.tagName.toLowerCase() ?? "?";
+        const testid = target?.getAttribute("data-testid");
+        const cls =
+          typeof target?.className === "string"
+            ? target.className.split(/\s+/).slice(0, 3).join(".")
+            : "";
+        const pb = Number.parseInt(elem.style.paddingBottom, 10) || 0;
+        console.log(
+          "[tabScroll] collapse-toggle",
+          collapse ? "COLLAPSE" : "EXPAND",
+          `${attr}: ${oldVal}→${newVal}`,
+          `${tag}${testid ? "#" + testid : ""}${cls ? "." + cls : ""}`,
+          `st=${elem.scrollTop} sh=${elem.scrollHeight} bodyH=${elem.scrollHeight - pb} ch=${elem.clientHeight} pb=${pb}`,
+        );
+        armJitterProbe(`${collapse ? "collapse" : "expand"}:${attr}`);
       }
       // MutationObserver callbacks run before paint. Pin synchronously here so
       // restored markdown/tool cards grow without a visible one-frame jump;
@@ -503,25 +599,119 @@ export const useAutoScroll = (
     };
     const raf = requestAnimationFrame(() => snap("raf"));
     let lastH = elem.scrollHeight;
+    // A ResizeObserver callback that writes scrollTop synchronously is the
+    // classic source of "ResizeObserver loop completed with undelivered
+    // notifications": the scrollTo can relayout sticky/observed boxes, which
+    // re-fires this same observer in the same frame. Chrome then logs the loop
+    // warning and, in a webview, can stall teardown. Defer the snap to rAF like
+    // the observer above does. Also observe ONLY elem, not every child: child
+    // growth already shows up as elem.scrollHeight growth, while observing
+    // children multiplies the callbacks (and thus the loop) with every message
+    // and lazy-loaded card.
+    let watcherFrame = 0;
+    let grownHeight = 0;
+    let settled = false;
+    let disposed = false;
+    // QUIET period: the body is "settled" only after its height has stopped
+    // growing for this long. Late markdown/code/tool cards keep growing the
+    // scrollHeight; each growth pushes the settle deadline out, so the loading
+    // gate stays up until the restored body is genuinely stable.
+    const QUIET_MS = 260;
+    const HARD_CAP_MS = 2500;
+    let settleTimer = 0;
+    let verifyFrames = 0;
+    let verifyBaseH = 0;
+
+    const finalize = () => {
+      if (settled || disposed) return;
+      settled = true;
+      watcher.disconnect();
+      console.log(
+        "[MASK-DBG] SETTLE-DONE session=" +
+          sessionId?.slice(0, 8) +
+          " t=" +
+          Math.round(performance.now()) +
+          " h=" +
+          elem.scrollHeight +
+          " msgs=" +
+          history.length +
+          " verifyFrames=" +
+          verifyFrames,
+      );
+      console.log(
+        "[GATE] SETTLE-DONE session=" +
+          String(sessionId).slice(0, 8) +
+          " hasSessionId=" +
+          !!sessionId +
+          " t=" +
+          Math.round(performance.now()),
+      );
+      if (sessionId) onSettledRef.current?.(sessionId);
+    };
+
+    // A timer expiring is NOT proof the body is stable: the delayed snap()
+    // scrolls to the bottom, which mounts LazyMessageItem rows / lazy tool
+    // cards that were off-screen, growing scrollHeight again. So after the
+    // quiet period we snap, then verify across several frames that the height
+    // truly stopped changing. Any growth restarts the wait.
+    const verifyStable = () => {
+      if (settled || disposed) return;
+      const h = elem.scrollHeight;
+      if (h > verifyBaseH) {
+        // Lazy rows mounted after the snap — restart the whole quiet wait.
+        verifyFrames = 0;
+        lastH = h;
+        startSettleTimer(QUIET_MS);
+        return;
+      }
+      verifyFrames++;
+      // Require several consecutive stable frames after the snap so the
+      // lazy-rendered bottom rows have all had a chance to mount.
+      if (verifyFrames >= 3) {
+        finalize();
+      } else {
+        settleTimer = window.setTimeout(verifyStable, 50);
+      }
+    };
+
+    const startSettleTimer = (delay: number) => {
+      window.clearTimeout(settleTimer);
+      verifyFrames = 0;
+      settleTimer = window.setTimeout(() => {
+        if (settled || disposed) return;
+        snap("delayed");
+        // Baseline AFTER the snap; lazy rows mounted by the scroll-to-bottom
+        // will push scrollHeight above this and restart the quiet wait.
+        verifyBaseH = elem.scrollHeight;
+        verifyFrames = 0;
+        settleTimer = window.setTimeout(verifyStable, 50);
+      }, delay);
+    };
     const watcher = new ResizeObserver(() => {
       if (elem.scrollHeight > lastH) {
         lastH = elem.scrollHeight;
-        // ResizeObserver callbacks run before paint. Pin here synchronously so
-        // late markdown/tool-card growth never produces a visible one-frame
-        // jump. The padding writer is debounced separately, so this scrollTop
-        // write does not recreate the ResizeObserver loop.
-        snap("content-grow");
+        grownHeight = elem.scrollHeight;
+        // Any growth resets the quiet period (bounded by the hard cap below).
+        startSettleTimer(QUIET_MS);
+        if (watcherFrame) return;
+        watcherFrame = requestAnimationFrame(() => {
+          watcherFrame = 0;
+          if (grownHeight) {
+            grownHeight = 0;
+            snap("content-grow");
+          }
+        });
       }
     });
     watcher.observe(elem);
-    Array.from(elem.children).forEach((child) => watcher.observe(child));
-    const timer = window.setTimeout(() => {
-      snap("delayed");
-      watcher.disconnect();
-    }, 1000);
+    // Initial deadline; growth extends it via startSettleTimer (QUIET_MS), and
+    // this hard cap guarantees the gate is released even if growth never stops.
+    startSettleTimer(HARD_CAP_MS);
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
+      if (watcherFrame) cancelAnimationFrame(watcherFrame);
+      window.clearTimeout(settleTimer);
       watcher.disconnect();
     };
   }, [ref, sessionId, history.length]);
