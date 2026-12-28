@@ -1470,16 +1470,37 @@
    recolor its background on :focus-within. `!important` beats the
    styled-components-injected background on the same element. A faint glow is
    added for the "lit edge" feel; remove the box-shadow to match Kiro exactly. */
+/* ---- Kiro chat input box (mirrors .chat-input-wrapper) ----
+   Kiro: 1px solid var(--vscode-input-border), radius --radius-md (6px),
+   bg var(--vscode-input-background), padding 8px, and on hover / focus-within
+   the border turns into var(--vscode-focusBorder).
+   Ours painted the frame with the GradientBorder trick (background = border
+   color + padding: 1px) ON TOP of the editor container's own 1px border, so
+   the box showed a 2px two-tone frame with mismatched 8px arcs. Collapse it
+   into ONE real 1px border on the frame itself. */
 .kiro-input-frame {
-  background: var(--vscode-input-border, #4a464f) !important;
-  transition:
-    box-shadow 0.2s ease-in,
-    background-color 0.2s ease-in;
+  padding: 0 !important;
+  background-color: var(--vscode-input-background, #28242e) !important;
+  background-image: none !important;
+  border: 1px solid var(--vscode-input-border, #4a464f) !important;
+  border-radius: 6px !important;
+  transition: border-color 0.2s ease-in;
 }
-
+.kiro-input-frame:hover,
 .kiro-input-frame:focus-within {
-  background: var(--vscode-focusBorder, #9e61ff) !important;
-  box-shadow: 0 0 8px rgba(158, 97, 255, 0.28);
+  border-color: var(--vscode-focusBorder, #9e61ff) !important;
+  box-shadow: none;
+}
+/* The editor container inside must not draw a second frame. */
+.kiro-input-frame .kiro-input-box {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding-bottom: 0 !important;
+}
+/* Kiro pads the whole wrapper by 8px (--spacing-md). */
+.kiro-input-frame .kiro-input-content {
+  padding: 8px !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

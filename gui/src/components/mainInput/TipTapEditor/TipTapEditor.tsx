@@ -218,11 +218,11 @@ function TipTapEditorInner(props: TipTapEditorProps) {
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
-      className={
+      className={`kiro-input-box ${
         !props.isMainInput && shouldHideToolbar
           ? "cursor-pointer"
           : "cursor-text"
-      }
+      }`}
       onClick={() => {
         editor?.commands.focus();
       }}
@@ -271,7 +271,7 @@ function TipTapEditorInner(props: TipTapEditorProps) {
         event.preventDefault();
       }}
     >
-      <div className="px-2.5 pb-1 pt-2">
+      <div className="kiro-input-content px-2.5 pb-1 pt-2">
         <EditorContent
           className={`scroll-container overflow-y-scroll ${props.isMainInput ? "max-h-[70vh]" : ""}`}
           spellCheck={false}
