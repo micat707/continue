@@ -34,6 +34,15 @@
   );
   --radius-md: 6px; /* Kiro: --radius-md = 6px (code block body radius) */
   --radius-xl: 12px; /* Kiro: --radius-xl = 12px (outer block radius) */
+
+  /* Kiro frames its code blocks with `--vscode-editorGroup-border`, but the
+     webview receives that token as transparent in our themes, so the frame
+     would vanish. Fall back to the theme's hairline border color (the same one
+     the session tabs and input boxes use). */
+  --kiro-code-border: var(
+    --vscode-tab-border,
+    var(--vscode-input-border, rgba(255, 255, 255, 0.12))
+  );
 }
 
 /* Chat containers: keep full width (Kiro is full-width in a narrow panel,
@@ -2492,15 +2501,17 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   background-color: transparent !important;
 }
 
-/* ---- Kiro code block layout (exact values from dom_java_show.html) ----
-   Outer: my-4 flex w-full flex-col gap-2 rounded-xl border border-border
-          bg-sidebar p-2
-   Header: flex h-8 items-center text-muted-foreground text-xs
-   Actions: sticky top-2 -mt-10 flex h-8 justify-end, inner pill rounded-md
-            border border-sidebar bg-sidebar/80 px-1.5 py-1
-   Body: language-java overflow-x-auto rounded-md border border-border
-         bg-background p-4 text-sm
-   Using plain CSS avoids depending on Tailwind JIT generating new classes. */
+/* ---- Kiro code block ----
+   Mirrors kiro-ui-agent-chat's `[data-streamdown=code-block]` family
+   (packages/kiro-ui-agent-chat/dist/style.css):
+     code-block         -> bg --vscode-chatCode-background, radius --radius-md,
+                           border 1px --vscode-editorGroup-border, overflow hidden
+     code-block-header  -> flex row, padding 2px 6px, font 12px, border-bottom hairline
+     code-block-actions -> absolute top 0 / right 6px, gap 4px
+     code-block-copy-button -> plain icon, opacity .5 (hover 1), no border/background
+     code-block-body    -> transparent bg, no border, no radius, no padding
+   The code itself is a transparent <pre> padded 6px/8px, mirroring Kiro's
+   `.kiro-chat-message pre` (padding-block --spacing-sm / padding-inline --spacing-md). */
 .kiro-code-block {
   /* Kiro measured: code block right border sits 19px from the panel edge.
      Our message column (thread-message 10px + StepContainer p-1 4px) gives
@@ -2513,57 +2524,108 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   flex-direction: column;
   gap: 0; /* no gap between the two stacked rows */
   position: relative; /* anchor the absolute copy action */
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background-color: var(--sidebar);
+  border-radius: var(--radius-md); /* 6px */
+  border: 1px solid var(--kiro-code-border);
+  background-color: var(--vscode-chatCode-background);
   overflow: hidden; /* clip body to the rounded outer frame */
 }
 .kiro-code-block-header {
   display: flex;
-  height: 2rem; /* h-8 */
   align-items: center;
-  padding: 0 0.75rem;
-  font-size: 12px; /* text-xs */
+  justify-content: space-between;
+  padding: 2px 6px; /* --spacing-xxs --spacing-sm */
+  font-size: 12px; /* --text-xs */
   color: var(--muted-foreground);
+  border-bottom: 1px solid var(--kiro-code-border);
 }
 .kiro-code-block-lang {
-  margin-left: 0.25rem; /* ml-1 */
-  font-family: var(--monaco-monospace-font, monospace);
+  color: var(--vscode-descriptionForeground, var(--muted-foreground));
   text-transform: lowercase;
 }
 .kiro-code-block-actions-row {
   pointer-events: none;
   position: absolute;
   top: 0;
-  right: 0;
-  z-index: 10;
-  height: 2rem; /* h-8 — align with header row */
+  right: 6px; /* --spacing-sm */
+  z-index: 1;
+  height: 17px; /* calc(--text-xs + 2 * --spacing-xxs + 1px) */
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding-right: 0.5rem;
 }
 .kiro-code-block-actions {
   pointer-events: auto;
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 0.5rem; /* gap-2 */
-  border-radius: 6px; /* rounded-md */
-  border: 1px solid var(--sidebar-border);
-  background-color: var(--sidebar);
-  padding: 0.25rem 0.375rem; /* py-1 px-1.5 */
+  gap: 4px; /* --spacing-xs */
+}
+/* Kiro's copy button is a bare glyph: no pill, no border, half opacity until
+   hovered. Ours used to render a bordered chip, which read as a nested box. */
+.kiro-code-block-actions > *,
+.kiro-code-block-actions > * > * {
+  background: none;
+  border: none;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+  padding: 2px; /* --spacing-xxs */
+  border-radius: 4px; /* --radius-sm */
+  opacity: 0.5;
+  transition: opacity 0.2s ease-in;
+}
+.kiro-code-block-actions:hover > * {
+  opacity: 1;
+}
+/* Every icon inside a thread message is tinted with the accent color (see the
+   ".thread-message .codicon" rule above); Kiro's copy glyph is a plain
+   foreground-colored icon at 12px, so opt this one out. */
+.kiro-chat-scroll
+  .thread-message
+  .kiro-code-block
+  .kiro-code-block-actions
+  .codicon {
+  color: var(--vscode-foreground);
+  --icon-font-size: 12px; /* Kiro renders the copy glyph at 12x12 */
 }
 .kiro-code-block-body {
-  overflow-x: auto;
-  /* No rounded inner frame: the body is a rectangular tint that differs
-     slightly from the outer block, giving a top (language header) / bottom
-     (code) split without looking like a nested box. */
+  overflow: hidden;
+  background-color: transparent;
   border: none;
   border-radius: 0;
-  background-color: var(--background);
-  padding: 1rem; /* p-4 */
-  font-size: 14px; /* text-sm */
+  padding: 0;
+  font-size: 12px; /* --text-monospace */
+}
+/* The code itself: transparent <pre> with Kiro's 6px/8px padding. markdown.css
+   still styles `.wmde-markdown pre` (canvas-subtle background, 6px radius) and
+   `.wmde-markdown pre > code` (16px padding) — override both here so the code
+   sits directly on the block background instead of in a nested rounded box. */
+.kiro-code-block .kiro-code-block-body pre {
+  background-color: transparent;
+  border: none;
+  /* `!important` beats SyntaxHighlightedPre's styled-components rule
+     (rounded bottom corners + always-on scrollbar), which Kiro does not have. */
+  border-radius: 0 !important;
+  overflow-y: auto !important;
+  margin: 0;
+  padding: 6px 8px; /* --spacing-sm --spacing-md */
+  font-family: var(--font-monospace, monospace);
+  font-size: 12px; /* --text-monospace */
+  color: var(--vscode-foreground);
+  outline: none;
+  white-space: pre;
+  overflow-x: auto;
+}
+.kiro-code-block .kiro-code-block-body pre > code {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  display: block;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  word-wrap: break-word;
 }
 
 /* Included Steering / context peek rendered as a sibling BELOW the user

@@ -326,7 +326,7 @@ export function StepContainerPreToolbar({
           className="kiro-code-block-header"
           data-language={language ?? undefined}
         >
-          <span className="kiro-code-block-lang">{language}</span>
+          <span className="kiro-code-block-lang">{language || "text"}</span>
         </div>
         {!isGeneratingCodeBlock && (
           <div className="kiro-code-block-actions-row">
