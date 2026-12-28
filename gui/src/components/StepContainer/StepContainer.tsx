@@ -1,7 +1,7 @@
 import { selectActiveSession } from "../../redux/slices/sessionSlice";
 import { ChatHistoryItem } from "core";
 import { renderChatMessage, stripImages } from "core/util/messageContent";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch } from "react-redux";
 import { useAppSelector } from "../../redux/hooks";
 import { selectUIConfig } from "../../redux/slices/configSlice";
@@ -70,6 +70,33 @@ export default function StepContainer(props: StepContainerProps) {
     }
   }, [props.item.message.content, isStreaming]);
 
+  // Files actually written/edited by THIS reply (not the whole session). The
+  // backend's getSessionChangedFiles accumulates every file changed across the
+  // entire conversation, so showing it under every last assistant reply made a
+  // plain "hi" appear to modify earlier files. Derive this turn's paths from
+  // the message's own tool call states, matching DeepAgentLLM's write tools.
+  const changedPaths = useMemo(() => {
+    const writeTools = new Set(["fs_write", "fs_append", "str_replace"]);
+    const paths: string[] = [];
+    for (const state of props.item.toolCallStates ?? []) {
+      const name = state.toolCall?.function?.name;
+      if (!name || !writeTools.has(name)) continue;
+      try {
+        const args = JSON.parse(state.toolCall?.function?.arguments || "{}");
+        const p =
+          typeof args.filepath === "string"
+            ? args.filepath
+            : typeof args.path === "string"
+              ? args.path
+              : undefined;
+        if (p) paths.push(p);
+      } catch {
+        /* unparseable args — skip */
+      }
+    }
+    return paths;
+  }, [props.item.toolCallStates]);
+
   function onDelete() {
     dispatch(deleteMessage(props.index));
   }
@@ -118,9 +145,14 @@ export default function StepContainer(props: StepContainerProps) {
       </div>
 
       {/* Kiro-style: the end-of-answer "file changes" collapsed strip sits
-          directly under the reply text, BEFORE the response action icons. */}
-      {props.isLast && !isStreaming && (
-        <SessionChangesSummary visible sessionKey={activeSessionId ?? ""} />
+          directly under the reply text, BEFORE the response action icons. Only
+          show it when THIS reply actually wrote/edited files. */}
+      {props.isLast && !isStreaming && changedPaths.length > 0 && (
+        <SessionChangesSummary
+          visible
+          sessionKey={activeSessionId ?? ""}
+          onlyPaths={changedPaths}
+        />
       )}
 
       {showResponseActions && (

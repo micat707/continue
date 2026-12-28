@@ -112,12 +112,33 @@ function shortName(filepath: string): string {
   return parts[parts.length - 1] ?? filepath;
 }
 
+/** Match a changed file against the turn's raw tool paths. The backend resolves
+ *  to absolute paths while persisted tool args may be relative or use either
+ *  separator, so compare normalized lowercase paths / file names. */
+function pathMatches(filepath: string, candidates: string[]): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+  const base = (p: string) => norm(p).split("/").filter(Boolean).pop() ?? "";
+  const target = norm(filepath);
+  const targetBase = base(filepath);
+  return candidates.some((c) => {
+    const nc = norm(c);
+    return (
+      target === nc ||
+      target.endsWith("/" + nc) ||
+      nc.endsWith("/" + target) ||
+      (targetBase !== "" && targetBase === base(c))
+    );
+  });
+}
+
 export function SessionChangesSummary({
   visible,
   sessionKey,
+  onlyPaths,
 }: {
   visible: boolean;
   sessionKey: string;
+  onlyPaths?: string[];
 }) {
   const ideMessenger = useContext(IdeMessengerContext);
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
@@ -150,10 +171,16 @@ export function SessionChangesSummary({
                   typeof f?.newContent === "string" ? f.newContent : undefined,
               },
         );
+        // Keep only files this specific reply touched (drops earlier turns'
+        // files that the session-level backend accumulates).
+        const scoped =
+          onlyPaths && onlyPaths.length > 0
+            ? got.filter((f) => pathMatches(f.filepath, onlyPaths))
+            : [];
         console.log(
-          `[SessionChanges] response | sessionKey=${sessionKey || "(none)"} | files=${JSON.stringify(got.map((f) => f.filepath))}`,
+          `[SessionChanges] response | sessionKey=${sessionKey || "(none)"} | all=${JSON.stringify(got.map((f) => f.filepath))} | scoped=${JSON.stringify(scoped.map((f) => f.filepath))}`,
         );
-        setFiles(got);
+        setFiles(scoped);
       })
       .catch((e) => {
         console.log(`[SessionChanges] error | ${e?.message ?? String(e)}`);
@@ -162,7 +189,7 @@ export function SessionChangesSummary({
     return () => {
       cancelled = true;
     };
-  }, [visible, sessionKey, ideMessenger]);
+  }, [visible, sessionKey, ideMessenger, onlyPaths]);
 
   const groups = useMemo(() => {
     const map = new Map<string, string[]>();

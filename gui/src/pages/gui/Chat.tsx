@@ -679,7 +679,7 @@ export function Chat() {
           <>
             <div className="kiro-user-row">
               <div
-                className={`kiro-user-bubble${
+                className={`kiro-user-bubble ${
                   isStreaming && isLastUserInput(index)
                     ? "kiro-user-bubble--streaming"
                     : ""

@@ -372,6 +372,24 @@
   margin-bottom: 0 !important;
 }
 
+/* TipTap appends a trailing empty paragraph holding only
+   <br class="ProseMirror-trailingBreak"> to keep a caret slot in editable
+   messages. In a user bubble it is pure dead space: it adds a 21px blank line
+   below the real text and pushes the text to the TOP of the pill, breaking
+   vertical centering (most visible on streaming / rainbow-border bubbles).
+   Collapse its box without display:none so ProseMirror's document model stays
+   intact. */
+.kiro-chat-scroll
+  .kiro-user-bubble
+  .ProseMirror
+  > p:last-child:has(> br.ProseMirror-trailingBreak) {
+  height: 0 !important;
+  min-height: 0 !important;
+  line-height: 0 !important;
+  margin: 0 !important;
+  overflow: hidden;
+}
+
 /* The collapsed input toolbar (mode/model selectors, context status, Enter
    hint) is hidden with h-0/opacity-0, so it still contributes ~450px to the
    bubble's shrink-to-fit width. Take it out of the intrinsic sizing while
@@ -396,30 +414,30 @@
   margin: 0 !important;
 }
 
-/* The bubble width must follow ONLY the message text — never the input
-   toolbar (mode/model selectors, context status, Enter hint). That toolbar
-   has a ~355px intrinsic width; when it becomes visible (focus/edit) or is
-   caught in a fade/transition frame, it widens the `fit-content` bubble to
-   ~370px while showing nothing next to a one-line message. Take it out of
-   flow so it contributes zero to intrinsic sizing in EVERY state, and only
-   reserve its height when it is actually visible. */
+/* While the input toolbar is hidden (h-0/opacity-0), its ~355px intrinsic
+   width would widen the `fit-content` bubble far past the message text, so
+   take ONLY the hidden toolbar out of flow. When the bubble is clicked to
+   edit, the toolbar becomes visible and MUST return to normal flow below the
+   text — absolutely positioning it with a fixed height reserve made a
+   two-row (~66px) toolbar overflow upward and cover the message text. */
 .kiro-chat-scroll .kiro-user-bubble .px-2\.5 {
   position: relative;
 }
-.kiro-chat-scroll .kiro-user-bubble .px-2\.5 > div:not(.scroll-container) {
+.kiro-chat-scroll .kiro-user-bubble .px-2\.5 > div.h-0 {
   position: absolute !important;
   left: 0;
   right: 0;
   bottom: 0;
-  width: auto !important;
-  max-width: none !important;
-  margin: 0 !important;
   z-index: 1;
 }
 .kiro-chat-scroll
   .kiro-user-bubble
-  .px-2\.5:has(> div:not(.scroll-container):not(.h-0)) {
-  padding-bottom: 34px !important;
+  .px-2\.5
+  > div:not(.scroll-container):not(.h-0) {
+  position: static !important;
+  width: auto !important;
+  max-width: 100% !important;
+  margin: 0 !important;
 }
 
 /* EditorContent ships `overflow-y-scroll`, which reserves a scrollbar gutter
