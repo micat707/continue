@@ -35,13 +35,17 @@
   --radius-md: 6px; /* Kiro: --radius-md = 6px (code block body radius) */
   --radius-xl: 12px; /* Kiro: --radius-xl = 12px (outer block radius) */
 
-  /* Kiro frames its code blocks with `--vscode-editorGroup-border`, but the
-     webview receives that token as transparent in our themes, so the frame
-     would vanish. Fall back to the theme's hairline border color (the same one
-     the session tabs and input boxes use). */
-  --kiro-code-border: var(
-    --vscode-tab-border,
-    var(--vscode-input-border, rgba(255, 255, 255, 0.12))
+  /* Shared 1px frame used by every outlined surface in the chat — the markdown
+     code block, the composer input box, the approval card and the session
+     file-summary card — so they all read as the same hairline.
+     Kiro draws these with `--vscode-editorGroup-border` (input box:
+     `--vscode-input-border`), but the webview receives those tokens as
+     transparent in our themes, so the frame would vanish. Fall back to the
+     theme's hairline border color (the same one the session tabs and the
+     input boxes use). */
+  --kiro-frame-border: var(
+    --vscode-input-border,
+    var(--vscode-tab-border, rgba(255, 255, 255, 0.12))
   );
 }
 
@@ -984,12 +988,16 @@
 .session-changes-summary {
   /* Match the reply's code-block frame: full column width, 5px right gutter,
      and 1rem top gap — same as `.kiro-code-block` (`margin:1rem 5px`). The old
-     92%/auto + 4px top made the card right-aligned, inset, and hugging the text. */
+     92%/auto + 4px top made the card right-aligned, inset, and hugging the text.
+     The frame itself uses the shared hairline (--kiro-frame-border) and the
+     6px radius of the code block / composer input, so every outlined card in
+     the chat reads the same; `var(--border)` resolved to a transparent
+     `--vscode-editorGroup-border` in the webview and hid the border entirely. */
   max-width: none;
   margin: 1rem 5px 12px 0;
   background: var(--tool-bg, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-  border-radius: 8px;
+  border: 1px solid var(--kiro-frame-border);
+  border-radius: var(--radius-md);
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -1463,13 +1471,6 @@
   display: none;
 }
 
-/* ---- Kiro input focus border ----
-   Mirrors Kiro's own chat input: a 1px border that transitions from
-   --vscode-input-border to --vscode-focusBorder (#9e61ff) when the input is
-   focused. The GradientBorder frame (1px padding wrapper) IS that border, so we
-   recolor its background on :focus-within. `!important` beats the
-   styled-components-injected background on the same element. A faint glow is
-   added for the "lit edge" feel; remove the box-shadow to match Kiro exactly. */
 /* ---- Kiro chat input box (mirrors .chat-input-wrapper) ----
    Kiro: 1px solid var(--vscode-input-border), radius --radius-md (6px),
    bg var(--vscode-input-background), padding 8px, and on hover / focus-within
@@ -1482,7 +1483,7 @@
   padding: 0 !important;
   background-color: var(--vscode-input-background, #28242e) !important;
   background-image: none !important;
-  border: 1px solid var(--vscode-input-border, #4a464f) !important;
+  border: 1px solid var(--kiro-frame-border) !important;
   border-radius: 6px !important;
   transition: border-color 0.2s ease-in;
 }
@@ -2546,7 +2547,7 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   gap: 0; /* no gap between the two stacked rows */
   position: relative; /* anchor the absolute copy action */
   border-radius: var(--radius-md); /* 6px */
-  border: 1px solid var(--kiro-code-border);
+  border: 1px solid var(--kiro-frame-border);
   background-color: var(--vscode-chatCode-background);
   overflow: hidden; /* clip body to the rounded outer frame */
 }
@@ -2557,7 +2558,7 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   padding: 2px 6px; /* --spacing-xxs --spacing-sm */
   font-size: 12px; /* --text-xs */
   color: var(--muted-foreground);
-  border-bottom: 1px solid var(--kiro-code-border);
+  border-bottom: 1px solid var(--kiro-frame-border);
 }
 .kiro-code-block-lang {
   color: var(--vscode-descriptionForeground, var(--muted-foreground));
