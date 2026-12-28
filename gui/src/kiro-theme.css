@@ -396,6 +396,32 @@
   margin: 0 !important;
 }
 
+/* The bubble width must follow ONLY the message text — never the input
+   toolbar (mode/model selectors, context status, Enter hint). That toolbar
+   has a ~355px intrinsic width; when it becomes visible (focus/edit) or is
+   caught in a fade/transition frame, it widens the `fit-content` bubble to
+   ~370px while showing nothing next to a one-line message. Take it out of
+   flow so it contributes zero to intrinsic sizing in EVERY state, and only
+   reserve its height when it is actually visible. */
+.kiro-chat-scroll .kiro-user-bubble .px-2\.5 {
+  position: relative;
+}
+.kiro-chat-scroll .kiro-user-bubble .px-2\.5 > div:not(.scroll-container) {
+  position: absolute !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  z-index: 1;
+}
+.kiro-chat-scroll
+  .kiro-user-bubble
+  .px-2\.5:has(> div:not(.scroll-container):not(.h-0)) {
+  padding-bottom: 34px !important;
+}
+
 /* EditorContent ships `overflow-y-scroll`, which reserves a scrollbar gutter
    on the RIGHT even when nothing scrolls (~14px). Inside the pill that gutter
    is pure dead width on one side — the exact "right whitespace bigger than
