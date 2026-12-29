@@ -1226,8 +1226,44 @@
   min-width: 0;
 }
 
+/* Kiro-style added/modified/deleted badge (mirrors .diff-summary-added/deleted) */
+.session-changes-file-kind {
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.session-changes-file-kind.kind-added {
+  color: var(--vscode-diffSummary-addedForeground, #4ec9b0);
+  background: color-mix(
+    in srgb,
+    var(--vscode-diffSummary-addedForeground, #4ec9b0) 14%,
+    transparent
+  );
+}
+.session-changes-file-kind.kind-modified {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+  background: color-mix(
+    in srgb,
+    var(--vscode-editorWarning-foreground, #cca700) 14%,
+    transparent
+  );
+}
+.session-changes-file-kind.kind-deleted {
+  color: var(--vscode-diffSummary-deletedForeground, #f14c4c);
+  background: color-mix(
+    in srgb,
+    var(--vscode-diffSummary-deletedForeground, #f14c4c) 14%,
+    transparent
+  );
+}
+
 .session-changes-file-revert {
   flex: 0 0 auto;
+  margin-left: 8px;
   margin-left: auto;
   background: none;
   border: none;

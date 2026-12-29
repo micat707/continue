@@ -10,10 +10,23 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 
+/** Snapshot of one chat turn's net write to a file. Multiple writes to the
+ *  same file within a single turn are merged: `beforeContent` stays at the
+ *  first write's pre-content and `afterContent` tracks the latest write. */
+export interface ChangedFileTurn {
+  turnId: string;
+  beforeContent?: string; // undefined = file did not exist before this turn
+  afterContent?: string;
+}
+
 export interface SessionChangedFile {
   filepath: string;
+  /** Session-level before = turns[0].beforeContent (kept for session diff / legacy). */
   originalContent?: string;
+  /** Session-level after = turns[last].afterContent. */
   newContent?: string;
+  /** Per-turn layers, oldest first. Absent in legacy files (treated as one turn). */
+  turns?: ChangedFileTurn[];
 }
 
 let storeRoot: string | undefined;

@@ -79,19 +79,27 @@ export default function StepContainer(props: StepContainerProps) {
   //
   // DeepAgent splits one turn into multiple assistant history items (thinking /
   // tool call / final text reply), so the write tool may live on an earlier
-  // item than the final `isLast` reply under which the summary is rendered.
-  // On the last item, walk back to the preceding user message and collect
-  // write paths from the whole turn.
-  const changedPaths = useMemo(() => {
-    const writeTools = new Set(["fs_write", "fs_append", "str_replace"]);
+  // item than the final reply under which the summary is rendered. Determine
+  // this item's turn by walking back to the preceding user message (index =
+  // stable `turnId`, matching streamNormalInput's messageOptions.turnId), then
+  // collect write paths from the whole turn up to the next user message.
+  const { changedPaths, turnId, isTurnEnd } = useMemo(() => {
+    const writeTools = new Set([
+      "fs_write",
+      "fs_append",
+      "str_replace",
+      "delete_file",
+    ]);
     const paths: string[] = [];
     let from = props.index;
-    if (props.isLast) {
-      from = history.length - 1;
-      while (from > 0 && history[from]?.message?.role !== "user") from--;
-      if (history[from]?.message?.role === "user") from++;
+    while (from > 0 && history[from]?.message?.role !== "user") from--;
+    const userIdx = history[from]?.message?.role === "user" ? from : -1;
+    const start = userIdx >= 0 ? userIdx + 1 : props.index;
+    let end = props.index + 1;
+    while (end < history.length && history[end]?.message?.role !== "user") {
+      end++;
     }
-    for (let i = from; i < history.length; i++) {
+    for (let i = start; i < end; i++) {
       for (const state of history[i]?.toolCallStates ?? []) {
         const name = state.toolCall?.function?.name;
         if (!name || !writeTools.has(name)) continue;
@@ -102,15 +110,23 @@ export default function StepContainer(props: StepContainerProps) {
               ? args.filepath
               : typeof args.path === "string"
                 ? args.path
-                : undefined;
+                : typeof args.targetFile === "string"
+                  ? args.targetFile
+                  : undefined;
           if (p) paths.push(p);
         } catch {
           /* unparseable args — skip */
         }
       }
     }
-    return paths;
-  }, [props.isLast, props.index, history]);
+    return {
+      changedPaths: paths,
+      turnId: userIdx >= 0 ? String(userIdx) : undefined,
+      // Render the summary once at the end of each turn: the very next item is
+      // a user message or the end of history (no more assistant items in turn).
+      isTurnEnd: end === props.index + 1,
+    };
+  }, [props.index, history]);
 
   function onDelete() {
     dispatch(deleteMessage(props.index));
@@ -160,15 +176,19 @@ export default function StepContainer(props: StepContainerProps) {
       </div>
 
       {/* Kiro-style: the end-of-answer "file changes" collapsed strip sits
-          directly under the reply text, BEFORE the response action icons. Only
-          show it when THIS reply actually wrote/edited files. */}
-      {props.isLast && !isStreaming && changedPaths.length > 0 && (
-        <SessionChangesSummary
-          visible
-          sessionKey={activeSessionId ?? ""}
-          onlyPaths={changedPaths}
-        />
-      )}
+          directly under the reply text, BEFORE the response action icons. Shown
+          at the end of EVERY turn (including historical ones) that wrote/edited
+          files, addressing that turn's own layer via `turnId`. */}
+      {isTurnEnd &&
+        !(isStreaming && props.isLast) &&
+        changedPaths.length > 0 && (
+          <SessionChangesSummary
+            visible
+            sessionKey={activeSessionId ?? ""}
+            onlyPaths={changedPaths}
+            turnId={turnId}
+          />
+        )}
 
       {showResponseActions && (
         <div

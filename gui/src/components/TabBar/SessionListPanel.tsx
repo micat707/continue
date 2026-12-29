@@ -123,7 +123,9 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
           >
             <span className="kiro-session-list-row-title">{session.title}</span>
             <span className="kiro-session-list-row-date">
-              {parseDate(session.dateCreated).toLocaleString()}
+              {parseDate(session.dateCreated).toLocaleString(undefined, {
+                hourCycle: "h23",
+              })}
             </span>
           </button>
         ))}

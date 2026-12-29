@@ -28,10 +28,21 @@ const RESERVE_PX = 232;
 /** Ignore height changes while an expand/collapse reveal animation is running. */
 const INTERACTION_MUTE_MS = 300;
 
-// Diagnostic trace — filter the webview console with "[autoscroll]". Uses
-// console.log (NOT debug) because DevTools hides console.debug unless the
-// Verbose level is enabled.
-const debug = (...args: unknown[]) => console.log("[autoscroll]", ...args);
+// Diagnostic trace, gated by a runtime switch so streaming output never floods
+// the webview console/IPC (which can stall window teardown). Off by default.
+// Toggle from the webview DevTools console with `__setAutoscrollTrace(true)` or
+// `localStorage.setItem("kiro.autoscrollTrace", "1")`; either takes effect on the
+// very next log and persists across reloads.
+const TRACE_KEY = "kiro.autoscrollTrace";
+const isTraceOn = () => localStorage.getItem(TRACE_KEY) === "1";
+(window as any).__setAutoscrollTrace = (on: boolean) => {
+  localStorage.setItem(TRACE_KEY, on ? "1" : "0");
+  return on;
+};
+const trace = (...args: unknown[]) => {
+  if (isTraceOn()) console.log(...args);
+};
+const debug = (...args: unknown[]) => trace("[autoscroll]", ...args);
 
 // How many px of the composer (.kiro-chat-input) overlap the bottom edge of the
 // scroll viewport. In the two-layer flex layout (Chat.tsx) the composer sits
@@ -138,7 +149,7 @@ export const useAutoScroll = (
           const lumpH = stripEl
             ? Math.round(stripEl.getBoundingClientRect().height)
             : -1;
-          console.log(
+          trace(
             "[tabScroll] band update",
             reason,
             before || "0px",
@@ -150,8 +161,8 @@ export const useAutoScroll = (
       }, 120);
     };
     recomputeBand();
-    console.log("[tabScroll] PROBE BUILD jitter-v28");
-    console.log(
+    trace("[tabScroll] PROBE BUILD jitter-v28");
+    trace(
       "[tabScroll] effect setup",
       `st=${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
     );
@@ -200,7 +211,7 @@ export const useAutoScroll = (
         maxSt = Math.max(maxSt, st);
         minSh = Math.min(minSh, sh);
         maxSh = Math.max(maxSh, sh);
-        console.log(
+        trace(
           "[tabScroll] jitter-probe",
           `+${Math.round(now - jitterStartedAt)}ms`,
           `st ${lastProbeSt}→${st} sh ${lastProbeSh}→${sh} ch ${lastProbeCh}→${ch}`,
@@ -214,7 +225,7 @@ export const useAutoScroll = (
         jitterFrame = requestAnimationFrame(jitterProbe);
       } else {
         jitterFrame = 0;
-        console.log(
+        trace(
           "[tabScroll] jitter-summary",
           `changes=${jitterChanges} st=${minSt}..${maxSt} (Δ${maxSt - minSt})`,
           `sh=${minSh}..${maxSh} (Δ${maxSh - minSh})`,
@@ -226,11 +237,7 @@ export const useAutoScroll = (
       const now = performance.now();
       interactionMutedUntilRef.current = now + INTERACTION_MUTE_MS;
       jitterUntil = now + 800;
-      console.log(
-        "[tabScroll] mute toggle",
-        reason,
-        `${INTERACTION_MUTE_MS}ms`,
-      );
+      trace("[tabScroll] mute toggle", reason, `${INTERACTION_MUTE_MS}ms`);
       if (jitterFrame) return;
       jitterStartedAt = now;
       jitterChanges = 0;
@@ -265,7 +272,7 @@ export const useAutoScroll = (
           return `${i}:${child.tagName.toLowerCase()}.${cls}=${h}`;
         })
         .filter((s) => !s.endsWith("=0"));
-      console.log(
+      trace(
         "[tabScroll] body-grow-src",
         `bodyH=${bodyH} pb=${pb} st=${elem.scrollTop} ch=${elem.clientHeight}`,
         kids.slice(-8).join(" | "),
@@ -284,7 +291,7 @@ export const useAutoScroll = (
       // visible above the stop bar.
       const grew = contentGrew || (streamingNow && reason === "mutate");
       if (muted && (grew || viewportShrank)) {
-        console.log(
+        trace(
           "[tabScroll] pin SKIP (muted)",
           reason,
           `st=${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight}`,
@@ -325,7 +332,7 @@ export const useAutoScroll = (
           elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
           programmaticUntilRef.current =
             performance.now() + PROGRAMMATIC_WINDOW_MS;
-          console.log(
+          trace(
             "[tabScroll] pin",
             reason,
             `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight} pb=${pb} bodyH=${elem.scrollHeight - pb} lumpH=${lumpH} composerH=${composerH} session=${sessionId?.slice(0, 8)}`,
@@ -353,7 +360,7 @@ export const useAutoScroll = (
         elem.scrollHeight !== lastScrollHeight ||
         elem.clientHeight !== lastClientHeight
       ) {
-        console.log(
+        trace(
           "[tabScroll] resize",
           `st=${elem.scrollTop} sh=${lastScrollHeight}→${elem.scrollHeight} ch=${lastClientHeight}→${elem.clientHeight}`,
         );
@@ -409,7 +416,7 @@ export const useAutoScroll = (
             ? target.className.split(/\s+/).slice(0, 3).join(".")
             : "";
         const pb = Number.parseInt(elem.style.paddingBottom, 10) || 0;
-        console.log(
+        trace(
           "[tabScroll] collapse-toggle",
           collapse ? "COLLAPSE" : "EXPAND",
           `${attr}: ${oldVal}→${newVal}`,
@@ -456,7 +463,7 @@ export const useAutoScroll = (
         })
         .filter(Boolean)
         .join(" < ");
-      console.log(
+      trace(
         "[tabScroll] pointer",
         `inChat=${inChat}`,
         `expand=${trigger ? "yes" : "no"}`,
@@ -531,20 +538,20 @@ export const useAutoScroll = (
       const delta = elem.scrollHeight - prev.height;
       if (delta > 0) {
         elem.scrollTop += delta;
-        console.log(
+        trace(
           "[tabScroll] history delta-comp",
           `delta=${delta} st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
         );
       } else {
         elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
-        console.log(
+        trace(
           "[tabScroll] session snap (layout)",
           `stBefore=${stBefore} stAfter=${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
         );
       }
     } else {
       elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
-      console.log(
+      trace(
         "[tabScroll] session snap (layout)",
         `stBefore=${stBefore} stAfter=${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
       );
@@ -564,7 +571,7 @@ export const useAutoScroll = (
     if (Math.abs(stBefore - target) <= BOTTOM_TOLERANCE) return;
     elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
     programmaticUntilRef.current = performance.now() + PROGRAMMATIC_WINDOW_MS;
-    console.log(
+    trace(
       "[tabScroll] commit-pin",
       `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
     );
@@ -581,7 +588,7 @@ export const useAutoScroll = (
     if (!elem) return;
     const snap = (label: string) => {
       if (performance.now() < interactionMutedUntilRef.current) {
-        console.log(
+        trace(
           "[tabScroll] settle snap SKIP (interaction)",
           label,
           `st=${elem.scrollTop} sh=${elem.scrollHeight} ch=${elem.clientHeight}`,
@@ -591,7 +598,7 @@ export const useAutoScroll = (
       const stBefore = elem.scrollTop;
       elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
       programmaticUntilRef.current = performance.now() + PROGRAMMATIC_WINDOW_MS;
-      console.log(
+      trace(
         "[tabScroll] settle snap",
         label,
         `st ${stBefore}→${elem.scrollTop} sh=${elem.scrollHeight} msgs=${history.length} session=${sessionId?.slice(0, 8)}`,
@@ -629,7 +636,7 @@ export const useAutoScroll = (
       if (settled || disposed) return;
       settled = true;
       watcher.disconnect();
-      console.log(
+      trace(
         "[MASK-DBG] SETTLE-DONE session=" +
           sessionId?.slice(0, 8) +
           " t=" +
@@ -641,7 +648,7 @@ export const useAutoScroll = (
           " verifyFrames=" +
           verifyFrames,
       );
-      console.log(
+      trace(
         "[GATE] SETTLE-DONE session=" +
           String(sessionId).slice(0, 8) +
           " hasSessionId=" +
@@ -753,7 +760,7 @@ export const useAutoScroll = (
     const raf = requestAnimationFrame(() => {
       const stBeforeRaf = elem.scrollTop;
       elem.scrollTo({ top: elem.scrollHeight, behavior: "instant" });
-      console.log(
+      trace(
         "[tabScroll] new-user snap",
         `stBefore=${stBefore} stBeforeRaf=${stBeforeRaf} stAfter=${elem.scrollTop} sh=${elem.scrollHeight} session=${sessionId?.slice(0, 8)}`,
       );

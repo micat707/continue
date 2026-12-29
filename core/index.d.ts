@@ -2006,6 +2006,10 @@ export interface MessageOption {
   /** Owning chat session id, threaded through to DeepAgent HITL so approval
    *  cards are attributed to the session that actually requested them. */
   sessionId?: string;
+  /** Stable id for this chat turn (= history index of the triggering user
+   *  message), threaded to DeepAgent's per-turn changed-file layers so the GUI
+   *  can show/diff/revert the exact layer for any (including historical) turn. */
+  turnId?: string;
 }
 
 /* LSP-specific interfaces. */

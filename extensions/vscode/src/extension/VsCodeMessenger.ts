@@ -425,8 +425,18 @@ export class VsCodeMessenger {
       const { clearSessionChangedFiles } = await getDeepAgentLLM();
       const sid = (data as any)?.sessionId;
       const filepaths = (data as any)?.filepaths as string[] | undefined;
+      const scope = (data as any)?.scope === "turn" ? "turn" : "session";
+      const turnId =
+        typeof (data as any)?.turnId === "string"
+          ? (data as any).turnId
+          : undefined;
       if (!sid) return;
-      const files = await clearSessionChangedFiles(sid, filepaths);
+      const files = await clearSessionChangedFiles(
+        sid,
+        filepaths,
+        scope,
+        turnId,
+      );
       for (const f of files) {
         const uri = vscode.Uri.file(f.filepath);
         try {

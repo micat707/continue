@@ -279,27 +279,93 @@ export async function getSessionChangedFiles(
 
 /**
  * Clear a session's changed-file record (used by the GUI's "Revert changes"
- * action after restoring the files on disk). Returns the cleared snapshots so
- * the caller can restore each file's original content.
+ * action after restoring the files on disk). Returns snapshots whose
+ * `originalContent` is the content the caller should write back to disk.
+ *
+ * `scope === "turn"` peels ONE turn layer of each matched file: if `turnId` is
+ * given, that exact layer is removed; otherwise the LAST layer is peeled.
+ * Returned `originalContent` is that layer's `beforeContent`, and remaining
+ * layers stay in the map so other turns' edits are preserved.
+ * `scope === "session"` (default) clears the whole record and returns the
+ * session-level `originalContent` (first write's pre-content).
  */
 export async function clearSessionChangedFiles(
   sessionId: string,
   filepaths?: string[],
+  scope: "turn" | "session" = "session",
+  turnId?: string,
 ): Promise<SessionChangedFile[]> {
   await ensureSessionLoaded(sessionId);
   const map = changedFilesBySession.get(sessionId);
   if (!map) return [];
   const removed: SessionChangedFile[] = [];
-  if (filepaths && filepaths.length > 0) {
-    const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
-    const wanted = new Set(filepaths.map(norm));
-    for (const [key, f] of map.entries()) {
-      if (wanted.has(norm(key)) || wanted.has(norm(f.filepath))) {
+  const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+  const wanted =
+    filepaths && filepaths.length > 0
+      ? new Set(filepaths.map(norm))
+      : undefined;
+
+  const matched: string[] = [];
+  for (const [key, f] of map.entries()) {
+    if (!wanted || wanted.has(norm(key)) || wanted.has(norm(f.filepath))) {
+      matched.push(key);
+    }
+  }
+
+  if (scope === "turn") {
+    for (const key of matched) {
+      const f = map.get(key);
+      if (!f) continue;
+      const turns = f.turns;
+      if (!turns || turns.length === 0) {
+        // Legacy / no-layer record — fall back to full restore.
         removed.push(f);
         map.delete(key);
+        continue;
+      }
+      // Find the target layer: exact turnId when provided, else the last.
+      let idx = turns.length - 1;
+      if (turnId !== undefined) {
+        idx = turns.findIndex((t) => t.turnId === turnId);
+        // Legacy sessions used random `turn-<uuid>` ids; a single layer
+        // unambiguously belongs to that one turn.
+        if (idx < 0 && turns.length === 1) idx = 0;
+        if (idx < 0) continue; // this turn didn't touch this file
+      }
+      const [target] = turns.splice(idx, 1);
+      // Restore disk to THIS turn's pre-write content; keep other layers.
+      removed.push({ ...f, originalContent: target.beforeContent });
+      if (turns.length === 0) {
+        map.delete(key);
+      } else {
+        f.originalContent = turns[0].beforeContent;
+        f.newContent = turns[turns.length - 1].afterContent;
+        map.set(key, f);
       }
     }
-    await saveChangedFiles(sessionId, Array.from(map.values()));
+    if (map.size === 0) {
+      changedFilesBySession.delete(sessionId);
+      loadedSessions.delete(sessionId);
+    }
+    await saveChangedFiles(
+      sessionId,
+      Array.from(changedFilesBySession.get(sessionId)?.values() ?? []),
+    );
+  } else if (wanted) {
+    for (const key of matched) {
+      const f = map.get(key);
+      if (!f) continue;
+      removed.push(f);
+      map.delete(key);
+    }
+    if (map.size === 0) {
+      changedFilesBySession.delete(sessionId);
+      loadedSessions.delete(sessionId);
+    }
+    await saveChangedFiles(
+      sessionId,
+      Array.from(changedFilesBySession.get(sessionId)?.values() ?? []),
+    );
   } else {
     removed.push(...map.values());
     changedFilesBySession.delete(sessionId);
@@ -670,6 +736,12 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
     }
 
     const threadId = randomUUID();
+    // Use the GUI-supplied stable turn id (history index of the triggering user
+    // message) so the GUI can address this exact layer for any turn, including
+    // historical ones. Fall back to a random id for non-GUI callers.
+    const turnId = _messageOptions?.turnId
+      ? String(_messageOptions.turnId)
+      : `turn-${threadId}`;
 
     let run: any;
     try {
@@ -978,6 +1050,7 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
             // File write/append/replace tool currently being processed — cached
             // before the write, updated with newContent after it completes.
             let pendingChangedFile: SessionChangedFile | undefined;
+            let pendingDelete = false;
             if (_signal?.aborted) {
               console.log(`[DeepAgent] toolProducer stops: signal aborted`);
               break;
@@ -1043,19 +1116,23 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                 // LangGraph dispatches the library-internal name; only the
                 // model-facing name is `append_lines` (see ContinueLLMAdapter).
                 name === "fs_append" ||
-                name === "str_replace"
+                name === "str_replace" ||
+                name === "delete_file"
               ) {
                 try {
                   const obj = JSON.parse(input) as {
                     filepath?: unknown;
                     path?: unknown;
+                    targetFile?: unknown;
                   };
                   const fp =
                     typeof obj.filepath === "string"
                       ? obj.filepath
                       : typeof obj.path === "string"
                         ? obj.path
-                        : undefined;
+                        : typeof obj.targetFile === "string"
+                          ? obj.targetFile
+                          : undefined;
                   if (fp) {
                     const root =
                       rootOverride ??
@@ -1064,33 +1141,61 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                     const resolved = path.isAbsolute(fp)
                       ? fp
                       : path.resolve(root, fp);
-                    // Keep the FIRST seen content as `originalContent` so a
-                    // file edited several times in one session shows the full
-                    // net diff (before first edit -> after last edit), not just
-                    // the last edit's local diff. Only `newContent` is refreshed
-                    // on subsequent writes.
+                    // Per-turn layering: each chat turn gets ONE layer per file.
+                    // The first write of a file in this turn captures the
+                    // pre-write disk content as the turn's `beforeContent`;
+                    // subsequent writes in the SAME turn keep that before and
+                    // only refresh `afterContent` (see below). Top-level
+                    // `originalContent`/`newContent` stay the session-level
+                    // first-before / latest-after for the session diff.
                     const existing = sessionChangedFiles.get(resolved);
-                    let originalContent: string | undefined;
-                    if (existing) {
-                      originalContent = existing.originalContent;
+                    let originalContent = existing?.originalContent;
+                    let turns = existing?.turns;
+                    if (!turns) {
+                      // Legacy record (no turns): seed one layer from its
+                      // session-level snapshot so old sessions stay coherent.
+                      turns = existing
+                        ? [
+                            {
+                              turnId: "legacy",
+                              beforeContent: existing.originalContent,
+                              afterContent: existing.newContent,
+                            },
+                          ]
+                        : [];
+                    }
+                    const lastTurn = turns[turns.length - 1];
+                    if (lastTurn?.turnId === turnId) {
+                      // Same turn already has a layer for this file — keep its
+                      // `beforeContent`, don't overwrite with mid-turn content.
                     } else {
+                      let beforeContent: string | undefined;
                       try {
-                        originalContent = await fs.promises.readFile(
+                        beforeContent = await fs.promises.readFile(
                           resolved,
                           "utf8",
                         );
                       } catch {
-                        originalContent = undefined; // new file
+                        beforeContent = undefined; // new file
+                      }
+                      turns.push({ turnId, beforeContent });
+                      if (originalContent === undefined && !existing) {
+                        originalContent = beforeContent;
                       }
                     }
-                    pendingChangedFile = existing ?? {
+                    pendingDelete = name === "delete_file";
+                    pendingChangedFile = {
                       filepath: resolved,
                       originalContent,
+                      newContent: pendingDelete
+                        ? undefined
+                        : existing?.newContent,
+                      turns,
                     };
                     sessionChangedFiles.set(resolved, pendingChangedFile);
                     persistSession(sessionId);
                     console.log(
-                      `[DeepAgent] changedFiles ADD | session=${sessionId} | tool=${name} | raw=${fp} | resolved=${resolved} | isNew=${!existing} | total=${sessionChangedFiles.size}`,
+                      `[DeepAgent] changedFiles ADD | session=${sessionId} | turn=${turnId} | tool=${name} | raw=${fp} | resolved=${resolved} | isNew=${!existing} | turns=${turns.length} | total=${sessionChangedFiles.size}`,
                     );
                   } else {
                     console.log(
@@ -1147,19 +1252,42 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               }
               // Cache the file's content AFTER the write so the GUI diff has
               // both sides without relying on git (out-of-workspace files).
+              // Also refresh the current turn layer's `afterContent`.
               if (pendingChangedFile && !output.startsWith("error:")) {
-                try {
-                  pendingChangedFile.newContent = await fs.promises.readFile(
-                    pendingChangedFile.filepath,
-                    "utf8",
-                  );
+                if (pendingDelete) {
+                  // File is gone: afterContent stays undefined so the GUI can
+                  // show a "deleted" badge; beforeContent holds pre-delete text
+                  // so revert can restore it.
+                  const turns = pendingChangedFile.turns;
+                  const last = turns?.[turns.length - 1];
+                  if (last && last.turnId === turnId) {
+                    last.afterContent = undefined;
+                  }
                   sessionChangedFiles.set(
                     pendingChangedFile.filepath,
                     pendingChangedFile,
                   );
                   persistSession(sessionId);
-                } catch {
-                  /* write may have been rejected — keep original-only record */
+                } else {
+                  try {
+                    const written = await fs.promises.readFile(
+                      pendingChangedFile.filepath,
+                      "utf8",
+                    );
+                    pendingChangedFile.newContent = written;
+                    const turns = pendingChangedFile.turns;
+                    const last = turns?.[turns.length - 1];
+                    if (last && last.turnId === turnId) {
+                      last.afterContent = written;
+                    }
+                    sessionChangedFiles.set(
+                      pendingChangedFile.filepath,
+                      pendingChangedFile,
+                    );
+                    persistSession(sessionId);
+                  } catch {
+                    /* write may have been rejected — keep original-only record */
+                  }
                 }
               }
               toolCount += 1;

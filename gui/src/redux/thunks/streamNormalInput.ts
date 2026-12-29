@@ -336,6 +336,20 @@ export const streamNormalInput = createAsyncThunk<
         // whether a "read file" tool is present among the 13.
         `tools=[${activeTools.map((t) => t.function.name).join(", ")}]`,
       );
+      // Stable per-turn id = history index of the triggering user message.
+      // Same rule as StepContainer so the GUI can align any (even historical)
+      // turn's write-tool layer with what DeepAgent records under this id.
+      const historyNow =
+        selectSessionById(getState(), owningSessionId)?.history ?? [];
+      let userIndex = historyNow.length - 1;
+      while (
+        userIndex >= 0 &&
+        historyNow[userIndex]?.message?.role !== "user"
+      ) {
+        userIndex--;
+      }
+      const turnId = userIndex >= 0 ? String(userIndex) : undefined;
+
       let gen = extra.ideMessenger.llmStreamChat(
         {
           completionOptions,
@@ -346,6 +360,7 @@ export const streamNormalInput = createAsyncThunk<
           messageOptions: {
             precompiled: true,
             sessionId: owningSessionId,
+            turnId,
           },
         },
         streamAborter.signal,

@@ -23,10 +23,58 @@ interface Category {
   exts: string[];
 }
 
+interface ChangedFileTurn {
+  turnId: string;
+  beforeContent?: string;
+  afterContent?: string;
+}
+
 interface ChangedFile {
   filepath: string;
   originalContent?: string;
   newContent?: string;
+  turns?: ChangedFileTurn[];
+}
+
+/** The selected turn's net before/after for this file. If `turnId` is given,
+ *  pick that exact layer (any turn, including historical ones); otherwise use
+ *  the last layer. Falls back to the session-level snapshot for legacy records
+ *  without `turns`. */
+function turnDiff(
+  file: ChangedFile,
+  turnId?: string,
+): {
+  before: string | undefined;
+  after: string | undefined;
+} {
+  const turns = file.turns;
+  if (turns && turns.length > 0) {
+    const layer = turnId
+      ? turns.find((t) => t.turnId === turnId)
+      : turns[turns.length - 1];
+    // Fallback for legacy sessions recorded with random `turn-<uuid>` ids:
+    // a file with a single layer unambiguously belongs to that one turn.
+    const resolved = layer ?? (turns.length === 1 ? turns[0] : undefined);
+    if (resolved) {
+      return { before: resolved.beforeContent, after: resolved.afterContent };
+    }
+    // Multiple legacy layers with no matching id — use session snapshot.
+    return { before: file.originalContent, after: file.newContent };
+  }
+  return { before: file.originalContent, after: file.newContent };
+}
+
+export type ChangeKind = "added" | "modified" | "deleted" | undefined;
+
+/** Infer whether this turn added, modified, or deleted the file from its
+ *  before/after snapshots: no `before` = new file, no `after` = deleted file,
+ *  both present = modified. */
+function changeKind(file: ChangedFile, turnId?: string): ChangeKind {
+  const { before, after } = turnDiff(file, turnId);
+  if (before === undefined && after !== undefined) return "added";
+  if (before !== undefined && after === undefined) return "deleted";
+  if (before !== undefined && after !== undefined) return "modified";
+  return undefined;
 }
 
 const CATEGORIES: Category[] = [
@@ -136,10 +184,14 @@ export function SessionChangesSummary({
   visible,
   sessionKey,
   onlyPaths,
+  turnId,
 }: {
   visible: boolean;
   sessionKey: string;
   onlyPaths?: string[];
+  /** Stable id of the turn this summary belongs to (= triggering user message
+   *  index), used to select the exact layer for diff and revert. */
+  turnId?: string;
 }) {
   const ideMessenger = useContext(IdeMessengerContext);
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
@@ -173,6 +225,19 @@ export function SessionChangesSummary({
                     : undefined,
                 newContent:
                   typeof f?.newContent === "string" ? f.newContent : undefined,
+                turns: Array.isArray(f?.turns)
+                  ? f.turns.map((t: any) => ({
+                      turnId: String(t?.turnId ?? ""),
+                      beforeContent:
+                        typeof t?.beforeContent === "string"
+                          ? t.beforeContent
+                          : undefined,
+                      afterContent:
+                        typeof t?.afterContent === "string"
+                          ? t.afterContent
+                          : undefined,
+                    }))
+                  : undefined,
               },
         );
         // Keep only files this specific reply touched (drops earlier turns'
@@ -208,15 +273,14 @@ export function SessionChangesSummary({
   // Click a changed file: open a diff using the before/after content cached
   // when the agent wrote the file. No git lookup needed — works for any path.
   const openFileDiff = (file: ChangedFile) => {
-    const hasDiff =
-      typeof file.originalContent === "string" ||
-      typeof file.newContent === "string";
+    const { before, after } = turnDiff(file, turnId);
+    const hasDiff = typeof before === "string" || typeof after === "string";
     if (hasDiff) {
       ideMessenger.post("showEditDiff", {
         title: `${shortName(file.filepath)} (Agent changes)`,
         filepath: file.filepath,
-        originalContent: file.originalContent ?? "",
-        newContent: file.newContent ?? "",
+        originalContent: before ?? "",
+        newContent: after ?? "",
       });
     } else {
       ideMessenger.post("openFile", { path: file.filepath });
@@ -232,7 +296,14 @@ export function SessionChangesSummary({
     if (reverting) return;
     setReverting(true);
     void ideMessenger
-      .request("revertSessionChanges", { sessionId: sessionKey })
+      .request("revertSessionChanges", {
+        sessionId: sessionKey,
+        // Only peel THIS turn's layer of the listed files; earlier turns' edits
+        // (even on the same file) stay intact.
+        filepaths: files.map((f) => f.filepath),
+        scope: "turn",
+        turnId,
+      })
       .then(() => {
         setFiles([]);
         window.dispatchEvent(new Event("session-changes-reverted"));
@@ -254,6 +325,8 @@ export function SessionChangesSummary({
       .request("revertSessionChanges", {
         sessionId: sessionKey,
         filepaths: [file.filepath],
+        scope: "turn",
+        turnId,
       })
       .then(() => {
         setFiles((prev) =>
@@ -307,6 +380,7 @@ export function SessionChangesSummary({
               onOpen={openFileDiff}
               onRevert={revertOne}
               revertingPath={revertingPath}
+              turnId={turnId}
             />
           );
         })}
@@ -329,12 +403,14 @@ function FileGroup({
   onOpen,
   onRevert,
   revertingPath,
+  turnId,
 }: {
   label: string;
   files: ChangedFile[];
   onOpen: (file: ChangedFile) => void;
   onRevert: (file: ChangedFile) => void;
   revertingPath: string | null;
+  turnId?: string;
 }) {
   const [open, setOpen] = useState(true);
 
@@ -362,6 +438,30 @@ function FileGroup({
               <span className="session-changes-file-name">
                 {shortName(f.filepath)}
               </span>
+              {(() => {
+                const kind = changeKind(f, turnId);
+                if (!kind) return null;
+                const label =
+                  kind === "added"
+                    ? "新增"
+                    : kind === "deleted"
+                      ? "删除"
+                      : "修改";
+                return (
+                  <span
+                    className={`session-changes-file-kind kind-${kind}`}
+                    title={
+                      kind === "added"
+                        ? "本轮新增的文件"
+                        : kind === "deleted"
+                          ? "本轮删除的文件"
+                          : "本轮修改的文件"
+                    }
+                  >
+                    {label}
+                  </span>
+                );
+              })()}
               <button
                 type="button"
                 className="session-changes-file-revert"
