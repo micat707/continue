@@ -38,6 +38,8 @@ interface ContinueInputBoxProps {
    * swaps never change the composer height).
    */
   aboveInput?: React.ReactNode;
+  /** Focus the editor on mount (used when a static user bubble switches to edit). */
+  autoFocus?: boolean;
 }
 
 const EDIT_DISALLOWED_CONTEXT_PROVIDERS = [
@@ -161,6 +163,7 @@ function ContinueInputBox(props: ContinueInputBoxProps) {
             historyKey={historyKey}
             toolbarOptions={toolbarOptions}
             inputId={props.inputId}
+            autoFocus={props.autoFocus}
           />
         </GradientBorder>
       </div>

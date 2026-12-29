@@ -42,6 +42,8 @@ export interface TipTapEditorProps {
   // TODO: This isn't actually used anywhere in this component, but it appears
   // to be pulled into some of our TipTap extensions.
   inputId: string;
+  /** Focus the editor on mount (used when a static user bubble switches to edit). */
+  autoFocus?: boolean;
 }
 
 export const TIPPY_DIV_ID = "tippy-js-div";
@@ -87,6 +89,18 @@ function TipTapEditorInner(props: TipTapEditorProps) {
   ]);
 
   const [shouldHideToolbar, setShouldHideToolbar] = useState(true);
+
+  // When a static user bubble is clicked to edit, focus the freshly mounted
+  // editor so the first click gives immediate visual feedback (caret + toolbar)
+  // instead of appearing to do nothing until a second click.
+  useEffect(() => {
+    if (props.autoFocus && editor) {
+      editor.commands.focus("end");
+      setShouldHideToolbar(false);
+    }
+    // Only on mount / when editor becomes ready, not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.autoFocus, editor]);
 
   useEffect(() => {
     if (!editor) {
@@ -340,6 +354,7 @@ const MemoInner = memo(
     prev.placeholder === next.placeholder &&
     prev.historyKey === next.historyKey &&
     prev.inputId === next.inputId &&
+    prev.autoFocus === next.autoFocus &&
     toolbarOptionsEqual(prev.toolbarOptions, next.toolbarOptions) &&
     (prev.availableContextProviders?.length || 0) ===
       (next.availableContextProviders?.length || 0) &&

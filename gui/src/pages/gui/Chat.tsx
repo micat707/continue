@@ -28,6 +28,7 @@ import ContinueInputBox from "../../components/mainInput/ContinueInputBox";
 import { useOnboardingCard } from "../../components/OnboardingCard";
 import StepContainer from "../../components/StepContainer";
 import LazyMessageItem from "./LazyMessageItem";
+import StaticUserBubble from "./StaticUserBubble";
 import { MessageFooter } from "./MessageFooter";
 import { TabBar } from "../../components/TabBar/TabBar";
 import { SessionListPanel } from "../../components/TabBar/SessionListPanel";
@@ -167,6 +168,26 @@ export function Chat() {
     (state) => state.session.loadingSessionId !== null,
   );
   const [stepsOpen] = useState<(boolean | undefined)[]>([]);
+  // P0: historical user bubbles render as static text; clicking one mounts
+  // the real TipTap editor for ONLY that message. Cleared on session switch,
+  // on submit, and on Escape so no stale editor survives a tab change.
+  const [editingUserMessageId, setEditingUserMessageId] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    setEditingUserMessageId(null);
+  }, [activeSessionId]);
+  useEffect(() => {
+    if (!editingUserMessageId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEditingUserMessageId(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editingUserMessageId]);
+  const handleEditUserMessage = useCallback((id: string) => {
+    setEditingUserMessageId(id);
+  }, []);
   const mainTextInputRef = useRef<HTMLInputElement>(null);
   const stepsDivRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -620,6 +641,33 @@ export function Chat() {
     return -1;
   }, [history, firstUserMessageIndex]);
 
+  // P1: precompute the per-item turn metadata in three O(n) passes instead of
+  // scanning `history` per message (which was O(n²) on long transcripts).
+  const turnMeta = useMemo(() => {
+    const n = history.length;
+    const showHeaderFlags = new Array<boolean>(n);
+    const isTurnEndFlags = new Array<boolean>(n);
+    let showHeader = true;
+    for (let i = 0; i < n; i++) {
+      showHeaderFlags[i] = showHeader;
+      const role = history[i].message.role;
+      if (role === "user") showHeader = true;
+      else if (role === "assistant") showHeader = false;
+    }
+    let isTurnEnd = true;
+    for (let i = n - 1; i >= 0; i--) {
+      isTurnEndFlags[i] = isTurnEnd;
+      const role = history[i].message.role;
+      if (role === "user") isTurnEnd = true;
+      else if (role === "assistant" || role === "tool") isTurnEnd = false;
+    }
+    return {
+      showHeaderFlags,
+      isTurnEndFlags,
+      latestSummaryIndex: findLatestSummaryIndex(history),
+    };
+  }, [history]);
+
   const renderChatHistoryItem = useCallback(
     (item: ChatHistoryItemWithMessageId, index: number) => {
       const {
@@ -630,35 +678,8 @@ export function Chat() {
         toolCallStates,
       } = item;
 
-      // Show the agent header only on the first assistant item of a turn, so a
-      // single answer (reasoning + tool calls + reply) renders exactly one
-      // header. Scan back over tool/thinking items; a preceding assistant item
-      // means we are still inside the same turn.
-      let showHeader = true;
-      for (let i = index - 1; i >= 0; i--) {
-        const role = history[i]?.message.role;
-        if (role === "assistant") {
-          showHeader = false;
-          break;
-        }
-        if (role === "user") {
-          break;
-        }
-      }
-
-      // End-of-turn detection: this is the last assistant item of the turn if
-      // no later assistant item appears before the next user message.
-      let isTurnEnd = true;
-      for (let i = index + 1; i < history.length; i++) {
-        const role = history[i]?.message.role;
-        if (role === "user") {
-          break;
-        }
-        if (role === "assistant" || role === "tool") {
-          isTurnEnd = false;
-          break;
-        }
-      }
+      const showHeader = turnMeta.showHeaderFlags[index] ?? true;
+      const isTurnEnd = turnMeta.isTurnEndFlags[index] ?? true;
 
       // The turn is still in flight while streaming, a tool call is executing,
       // an apply is streaming into the editor, or a confirmation dialog awaits
@@ -682,44 +703,58 @@ export function Chat() {
           : undefined;
       const elapsedMs = item.turnElapsedMs;
 
-      // Calculate once for the entire function
-      const latestSummaryIndex = findLatestSummaryIndex(history);
+      const latestSummaryIndex = turnMeta.latestSummaryIndex;
       const isBeforeLatestSummary =
         latestSummaryIndex !== -1 && index < latestSummaryIndex;
 
       if (message.role === "user") {
+        // P0: only the streaming bubble (rainbow border) and the single
+        // user-clicked bubble mount a real TipTap editor. Every other
+        // historical user message renders as static text — no ProseMirror
+        // instance and no per-message Redux subscriptions.
+        const isStreamingBubble = isStreaming && isLastUserInput(index);
+        const isEditingBubble = editingUserMessageId === message.id;
         return (
           <>
             <div className="kiro-user-row">
-              <div
-                className={`kiro-user-bubble ${
-                  isStreaming && isLastUserInput(index)
-                    ? "kiro-user-bubble--streaming"
-                    : ""
-                }`}
-              >
-                <ContinueInputBox
-                  onEnter={(newEditorState, modifiers) => {
-                    // The bubble IS the user's own message rendered as an
-                    // editable input. Its Send appends the text as a NEW message
-                    // (index === undefined → appended at history.length, exactly
-                    // like the main composer), so nothing is ever deleted: the
-                    // existing reply stays and the new answer is streamed below.
-                    //
-                    // The bubble's editor is deliberately NOT passed as
-                    // editorToClearOnSend — sendInput would clearContent() and
-                    // blank out the user's own rendered message.
-                    if (!editorStateToPlainText(newEditorState)) {
-                      return;
-                    }
-                    sendInput(newEditorState, modifiers, undefined);
-                  }}
-                  isLastUserInput={isLastUserInput(index)}
-                  isMainInput={false}
-                  editorState={editorState ?? item.message.content}
-                  inputId={message.id}
+              {isStreamingBubble || isEditingBubble ? (
+                <div
+                  className={`kiro-user-bubble ${
+                    isStreamingBubble ? "kiro-user-bubble--streaming" : ""
+                  }`}
+                >
+                  <ContinueInputBox
+                    onEnter={(newEditorState, modifiers) => {
+                      // The bubble IS the user's own message rendered as an
+                      // editable input. Its Send appends the text as a NEW
+                      // message (index === undefined → appended at
+                      // history.length, exactly like the main composer), so
+                      // nothing is ever deleted: the existing reply stays and
+                      // the new answer is streamed below.
+                      //
+                      // The bubble's editor is deliberately NOT passed as
+                      // editorToClearOnSend — sendInput would clearContent()
+                      // and blank out the user's own rendered message.
+                      if (!editorStateToPlainText(newEditorState)) {
+                        return;
+                      }
+                      sendInput(newEditorState, modifiers, undefined);
+                      if (isEditingBubble) setEditingUserMessageId(null);
+                    }}
+                    isLastUserInput={isLastUserInput(index)}
+                    isMainInput={false}
+                    editorState={editorState ?? item.message.content}
+                    inputId={message.id}
+                    autoFocus={isEditingBubble}
+                  />
+                </div>
+              ) : (
+                <StaticUserBubble
+                  messageId={message.id}
+                  content={editorState ?? item.message.content}
+                  onEdit={handleEditUserMessage}
                 />
-              </div>
+              )}
             </div>
             {/* Context items stay as a sibling outside the user bubble so the
               wide row never stretches the fit-content bubble. "Included Steering"
@@ -860,6 +895,9 @@ export function Chat() {
       selectedModel,
       contextPercentage,
       lastSessionId,
+      editingUserMessageId,
+      handleEditUserMessage,
+      turnMeta,
     ],
   );
 

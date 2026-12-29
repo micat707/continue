@@ -223,10 +223,29 @@ export const loadSession = createAsyncThunk<
       if (session.chatModelTitle) {
         void dispatch(selectChatModelForProfile(session.chatModelTitle));
       }
-      // NOTE: the loading gate is NOT cleared here. Chat's layout effect fires
-      // `markSessionRendered` once these messages are actually committed to the
-      // DOM, which is the real "session opened" event. Clearing here would drop
-      // the gate one React commit too early and flash a blank frame.
+      // An empty session has no message body / markdown / tool cards that can
+      // grow after commit — the "Let's build" welcome view is synchronous. Let
+      // the gate go now instead of waiting for useAutoScroll's settle timer,
+      // whose 2500ms hard cap is only needed for a real restored body. Without
+      // this, switching to an empty tab shows ~2.8s of "Loading" even though
+      // the disk read finished in ~120ms (Kiro shows the welcome view at once).
+      // markSessionRendered is id-guarded, so a newer tab switch's gate is
+      // never released by this stale read.
+      if (session.history.length === 0) {
+        console.log(
+          "[GATE] loadSession EMPTY-RELEASE id=" +
+            sessionId.slice(0, 8) +
+            " t=" +
+            Math.round(performance.now()),
+        );
+        dispatch(markSessionRendered(sessionId));
+        return;
+      }
+      // NOTE: for non-empty sessions the loading gate is NOT cleared here.
+      // Chat's layout effect fires `markSessionRendered` once these messages
+      // are actually committed to the DOM and their height has settled, which
+      // is the real "session opened" event. Clearing here would drop the gate
+      // one React commit too early and flash a blank frame.
     } catch (err) {
       // Failure path: nothing will render, so release the gate ourselves with
       // the same id-guarded event Chat uses (no blank frame to protect here).
