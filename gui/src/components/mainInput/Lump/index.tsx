@@ -1,4 +1,5 @@
 import { LumpToolbar } from "./LumpToolbar/LumpToolbar";
+import { SessionChangesBottomBar } from "./SessionChangesBottomBar";
 
 /**
  * Simplified toolbar component that only shows the toolbar without expansion
@@ -13,6 +14,7 @@ export function Lump() {
     <div className="kiro-lump">
       <div className="py-0.5">
         <LumpToolbar />
+        <SessionChangesBottomBar />
       </div>
     </div>
   );

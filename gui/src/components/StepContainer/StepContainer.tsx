@@ -29,6 +29,7 @@ export default function StepContainer(props: StepContainerProps) {
   const activeSessionId = useAppSelector(
     (state) => selectActiveSession(state).id,
   );
+  const history = useAppSelector((state) => selectActiveSession(state).history);
   const uiConfig = useAppSelector(selectUIConfig);
 
   // Calculate dimming and indicator state based on latest summary index
@@ -70,32 +71,46 @@ export default function StepContainer(props: StepContainerProps) {
     }
   }, [props.item.message.content, isStreaming]);
 
-  // Files actually written/edited by THIS reply (not the whole session). The
+  // Files actually written/edited by THIS turn (not the whole session). The
   // backend's getSessionChangedFiles accumulates every file changed across the
   // entire conversation, so showing it under every last assistant reply made a
   // plain "hi" appear to modify earlier files. Derive this turn's paths from
-  // the message's own tool call states, matching DeepAgentLLM's write tools.
+  // tool call states, matching DeepAgentLLM's write tools.
+  //
+  // DeepAgent splits one turn into multiple assistant history items (thinking /
+  // tool call / final text reply), so the write tool may live on an earlier
+  // item than the final `isLast` reply under which the summary is rendered.
+  // On the last item, walk back to the preceding user message and collect
+  // write paths from the whole turn.
   const changedPaths = useMemo(() => {
     const writeTools = new Set(["fs_write", "fs_append", "str_replace"]);
     const paths: string[] = [];
-    for (const state of props.item.toolCallStates ?? []) {
-      const name = state.toolCall?.function?.name;
-      if (!name || !writeTools.has(name)) continue;
-      try {
-        const args = JSON.parse(state.toolCall?.function?.arguments || "{}");
-        const p =
-          typeof args.filepath === "string"
-            ? args.filepath
-            : typeof args.path === "string"
-              ? args.path
-              : undefined;
-        if (p) paths.push(p);
-      } catch {
-        /* unparseable args — skip */
+    let from = props.index;
+    if (props.isLast) {
+      from = history.length - 1;
+      while (from > 0 && history[from]?.message?.role !== "user") from--;
+      if (history[from]?.message?.role === "user") from++;
+    }
+    for (let i = from; i < history.length; i++) {
+      for (const state of history[i]?.toolCallStates ?? []) {
+        const name = state.toolCall?.function?.name;
+        if (!name || !writeTools.has(name)) continue;
+        try {
+          const args = JSON.parse(state.toolCall?.function?.arguments || "{}");
+          const p =
+            typeof args.filepath === "string"
+              ? args.filepath
+              : typeof args.path === "string"
+                ? args.path
+                : undefined;
+          if (p) paths.push(p);
+        } catch {
+          /* unparseable args — skip */
+        }
       }
     }
     return paths;
-  }, [props.item.toolCallStates]);
+  }, [props.isLast, props.index, history]);
 
   function onDelete() {
     dispatch(deleteMessage(props.index));

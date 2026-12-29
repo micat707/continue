@@ -418,6 +418,33 @@ export class VsCodeMessenger {
       return files;
     });
 
+    // "Revert changes" on the Kiro-style bottom bar: restore each file to the
+    // snapshot captured before the agent edited it, then clear the session's
+    // changed-file record. Newly created files (no originalContent) are deleted.
+    this.onWebview("revertSessionChanges", async ({ data }) => {
+      const { clearSessionChangedFiles } = await getDeepAgentLLM();
+      const sid = (data as any)?.sessionId;
+      const filepaths = (data as any)?.filepaths as string[] | undefined;
+      if (!sid) return;
+      const files = await clearSessionChangedFiles(sid, filepaths);
+      for (const f of files) {
+        const uri = vscode.Uri.file(f.filepath);
+        try {
+          if (typeof f.originalContent === "string") {
+            await vscode.workspace.fs.writeFile(
+              uri,
+              Buffer.from(f.originalContent, "utf8"),
+            );
+          } else {
+            await vscode.workspace.fs.delete(uri, { useTrash: true });
+          }
+        } catch {
+          // File may be outside the workspace / already deleted — best effort.
+        }
+      }
+      return files.length;
+    });
+
     this.onWebview("applyToFile", async ({ data }) => {
       const [verticalDiffManager, configHandler] = await Promise.all([
         verticalDiffManagerPromise,

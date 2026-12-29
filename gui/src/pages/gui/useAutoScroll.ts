@@ -618,6 +618,9 @@ export const useAutoScroll = (
     // gate stays up until the restored body is genuinely stable.
     const QUIET_MS = 260;
     const HARD_CAP_MS = 2500;
+    // Absolute settle deadline from effect start. Content can keep pushing the
+    // quiet period out, but the gate must never stay up past this cap.
+    const hardDeadline = performance.now() + HARD_CAP_MS;
     let settleTimer = 0;
     let verifyFrames = 0;
     let verifyBaseH = 0;
@@ -677,15 +680,26 @@ export const useAutoScroll = (
     const startSettleTimer = (delay: number) => {
       window.clearTimeout(settleTimer);
       verifyFrames = 0;
-      settleTimer = window.setTimeout(() => {
-        if (settled || disposed) return;
+      // Never wait past the absolute deadline, even if growth keeps resetting
+      // the quiet period. If the deadline already passed, settle immediately.
+      const remaining = hardDeadline - performance.now();
+      if (remaining <= 0) {
         snap("delayed");
-        // Baseline AFTER the snap; lazy rows mounted by the scroll-to-bottom
-        // will push scrollHeight above this and restart the quiet wait.
-        verifyBaseH = elem.scrollHeight;
-        verifyFrames = 0;
-        settleTimer = window.setTimeout(verifyStable, 50);
-      }, delay);
+        finalize();
+        return;
+      }
+      settleTimer = window.setTimeout(
+        () => {
+          if (settled || disposed) return;
+          snap("delayed");
+          // Baseline AFTER the snap; lazy rows mounted by the scroll-to-bottom
+          // will push scrollHeight above this and restart the quiet wait.
+          verifyBaseH = elem.scrollHeight;
+          verifyFrames = 0;
+          settleTimer = window.setTimeout(verifyStable, 50);
+        },
+        Math.min(delay, remaining),
+      );
     };
     const watcher = new ResizeObserver(() => {
       if (elem.scrollHeight > lastH) {
@@ -704,9 +718,17 @@ export const useAutoScroll = (
       }
     });
     watcher.observe(elem);
-    // Initial deadline; growth extends it via startSettleTimer (QUIET_MS), and
-    // this hard cap guarantees the gate is released even if growth never stops.
-    startSettleTimer(HARD_CAP_MS);
+    // With a body already in history, start with the short quiet wait: the
+    // common case (height never grows after commit) settles in ~QUIET_MS +
+    // verify instead of idling for the full 2500ms hard cap. Growth pushes the
+    // wait out via startSettleTimer(QUIET_MS), clamped by hardDeadline.
+    // With an EMPTY history at startup, the disk body may still be in flight
+    // while the gate is open — keep the long cap so we never release the gate
+    // early and flash a blank "Let's build" frame before hydration. When the
+    // body arrives, history.length changes and this effect re-arms on the
+    // short quiet path. (Genuinely empty sessions release their gate in
+    // loadSession's EMPTY-RELEASE, so settle never needs to do it for them.)
+    startSettleTimer(history.length > 0 ? QUIET_MS : HARD_CAP_MS);
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);

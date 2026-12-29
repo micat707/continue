@@ -1,5 +1,6 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { MouseEvent, useContext, useEffect, useMemo, useState } from "react";
 
+import { KiroConfirmDialog } from "../../components/dialogs/KiroConfirmDialog";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
 
 /**
@@ -144,6 +145,9 @@ export function SessionChangesSummary({
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
   // Kiro keeps the end-of-answer file list collapsed; click to reveal details.
   const [expanded, setExpanded] = useState(false);
+  const [reverting, setReverting] = useState(false);
+  const [revertingPath, setRevertingPath] = useState<string | null>(null);
+  const [confirmRevertAll, setConfirmRevertAll] = useState(false);
 
   useEffect(() => {
     if (!visible) {
@@ -223,6 +227,44 @@ export function SessionChangesSummary({
     return null;
   }
 
+  const doRevertAll = () => {
+    setConfirmRevertAll(false);
+    if (reverting) return;
+    setReverting(true);
+    void ideMessenger
+      .request("revertSessionChanges", { sessionId: sessionKey })
+      .then(() => {
+        setFiles([]);
+        window.dispatchEvent(new Event("session-changes-reverted"));
+      })
+      .catch(() => {})
+      .finally(() => setReverting(false));
+  };
+
+  const revertAll = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (reverting) return;
+    setConfirmRevertAll(true);
+  };
+
+  const revertOne = (file: ChangedFile) => {
+    if (revertingPath) return;
+    setRevertingPath(file.filepath);
+    void ideMessenger
+      .request("revertSessionChanges", {
+        sessionId: sessionKey,
+        filepaths: [file.filepath],
+      })
+      .then(() => {
+        setFiles((prev) =>
+          prev ? prev.filter((f) => f.filepath !== file.filepath) : prev,
+        );
+        window.dispatchEvent(new Event("session-changes-reverted"));
+      })
+      .catch(() => {})
+      .finally(() => setRevertingPath(null));
+  };
+
   return (
     <div className="session-changes-summary">
       <div
@@ -239,8 +281,18 @@ export function SessionChangesSummary({
         }}
       >
         <span>本次文件修改汇总（{files.length}）</span>
-        <span className="session-changes-toggle">
-          {expanded ? "收起 ▲" : "展开 ▼"}
+        <span className="session-changes-header-actions">
+          <button
+            type="button"
+            className="session-changes-revert-all"
+            disabled={reverting}
+            onClick={revertAll}
+          >
+            {reverting ? "撤销中…" : "撤销全部"}
+          </button>
+          <span className="session-changes-toggle">
+            {expanded ? "收起 ▲" : "展开 ▼"}
+          </span>
         </span>
       </div>
       {expanded &&
@@ -253,9 +305,20 @@ export function SessionChangesSummary({
               label={cat.label}
               files={list}
               onOpen={openFileDiff}
+              onRevert={revertOne}
+              revertingPath={revertingPath}
             />
           );
         })}
+      <KiroConfirmDialog
+        open={confirmRevertAll}
+        title="撤销全部修改"
+        body={`将恢复 ${files.length} 个文件的修改前内容，并删除新建文件。此操作不可恢复，确定继续吗？`}
+        confirmText="撤销全部"
+        cancelText="取消"
+        onConfirm={doRevertAll}
+        onCancel={() => setConfirmRevertAll(false)}
+      />
     </div>
   );
 }
@@ -264,10 +327,14 @@ function FileGroup({
   label,
   files,
   onOpen,
+  onRevert,
+  revertingPath,
 }: {
   label: string;
   files: ChangedFile[];
   onOpen: (file: ChangedFile) => void;
+  onRevert: (file: ChangedFile) => void;
+  revertingPath: string | null;
 }) {
   const [open, setOpen] = useState(true);
 
@@ -295,6 +362,18 @@ function FileGroup({
               <span className="session-changes-file-name">
                 {shortName(f.filepath)}
               </span>
+              <button
+                type="button"
+                className="session-changes-file-revert"
+                title="撤销此文件的修改"
+                disabled={revertingPath === f.filepath}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRevert(f);
+                }}
+              >
+                {revertingPath === f.filepath ? "撤销中…" : "撤销"}
+              </button>
             </div>
           ))}
         </div>

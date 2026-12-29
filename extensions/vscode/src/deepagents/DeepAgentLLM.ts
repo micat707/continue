@@ -278,6 +278,38 @@ export async function getSessionChangedFiles(
 }
 
 /**
+ * Clear a session's changed-file record (used by the GUI's "Revert changes"
+ * action after restoring the files on disk). Returns the cleared snapshots so
+ * the caller can restore each file's original content.
+ */
+export async function clearSessionChangedFiles(
+  sessionId: string,
+  filepaths?: string[],
+): Promise<SessionChangedFile[]> {
+  await ensureSessionLoaded(sessionId);
+  const map = changedFilesBySession.get(sessionId);
+  if (!map) return [];
+  const removed: SessionChangedFile[] = [];
+  if (filepaths && filepaths.length > 0) {
+    const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+    const wanted = new Set(filepaths.map(norm));
+    for (const [key, f] of map.entries()) {
+      if (wanted.has(norm(key)) || wanted.has(norm(f.filepath))) {
+        removed.push(f);
+        map.delete(key);
+      }
+    }
+    await saveChangedFiles(sessionId, Array.from(map.values()));
+  } else {
+    removed.push(...map.values());
+    changedFilesBySession.delete(sessionId);
+    loadedSessions.delete(sessionId);
+    await saveChangedFiles(sessionId, []);
+  }
+  return removed;
+}
+
+/**
  * One isolated DeepAgent runtime for a single chat session. Owns its own
  * agent, adapter, approval memory and changed-file set, so a turn in session B
  * can never clear or inherit the permission state of session A.

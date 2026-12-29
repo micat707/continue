@@ -754,6 +754,57 @@
   justify-content: space-between;
 }
 
+/* Kiro-style session-level "N file changed | View changes | Revert changes | ×"
+   strip above the composer. Matches Kiro's amber/green interaction bar in the
+   bottom panel: subtle tinted surface, small status dot, plain action links. */
+.session-changes-bottom-bar {
+  background: var(--vscode-input-background, #28242e);
+  border: 1px solid var(--vscode-input-border, #4a464f);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.session-changes-bottom-bar__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--vscode-foreground, #cccccc);
+  white-space: nowrap;
+}
+.session-changes-bottom-bar__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vscode-charts-green, #89d185);
+  flex: 0 0 auto;
+}
+.session-changes-bottom-bar__action {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.session-changes-bottom-bar__action:hover {
+  text-decoration: underline;
+}
+.session-changes-bottom-bar__close {
+  background: none;
+  border: none;
+  padding: 0 4px;
+  color: var(--vscode-descriptionForeground, #999999);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.session-changes-bottom-bar__close:hover {
+  color: var(--vscode-foreground, #cccccc);
+}
+
 .agent-interaction-panel-actions {
   display: flex;
   flex: 1 1 auto;
@@ -1123,6 +1174,28 @@
   cursor: pointer;
 }
 
+.session-changes-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 28px;
+}
+.session-changes-revert-all {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  color: var(--vscode-errorForeground, #f14c4c);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.session-changes-revert-all:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.session-changes-revert-all:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .session-changes-files {
   margin: 2px 0 4px 5px;
   border-left: 1px solid var(--vscode-panel-border, rgba(255, 255, 255, 0.1));
@@ -1149,6 +1222,31 @@
 .session-changes-file-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.session-changes-file-revert {
+  flex: 0 0 auto;
+  margin-left: auto;
+  background: none;
+  border: none;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--vscode-errorForeground, #f14c4c);
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.12s ease;
+}
+.session-changes-file:hover .session-changes-file-revert,
+.session-changes-file-revert:focus-visible {
+  opacity: 1;
+}
+.session-changes-file-revert:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.session-changes-file-revert:disabled {
+  opacity: 0.6;
 }
 
 .session-changes-file:hover {
@@ -2421,8 +2519,9 @@
   font-size: 14px;
   transition: transform 0.15s ease;
 }
-/* 折叠行相对正文右移 10px 对齐 Kiro：用 GroupedToolCallHeader 内的
-   10px 宽 <span> spacer 实现，不依赖 button 的 padding/transform。 */
+/* Kiro uses the same `.collapsible-toggle` (chevron directly at the left edge,
+   no spacer) for both "Included Steering" and "N tool calls", so their arrows
+   align on the same column. Keep these toggles spacer-free for that alignment. */
 .collapsible-container[data-open="true"]
   > .collapsible-toggle
   .collapsible-chevron {
@@ -3106,4 +3205,73 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   flex: 0 0 auto;
   color: var(--vscode-descriptionForeground, #8c8996);
   font-size: 11px;
+}
+
+/* ---- Kiro-style confirmation dialog ----
+   Copied from kiro-ui-agent-chat/dist/style.css `.kiro-workflow-stop-dialog*`.
+   Native <dialog> keeps it in the top layer with a #0006 backdrop, compact
+   padding, left-aligned title, no close icon, secondary Cancel + danger button. */
+.kiro-confirm-dialog {
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --spacing-xs: 4px;
+  --spacing-md: 8px;
+  max-width: min(60ch, 90vw);
+  margin: auto;
+  padding: var(--spacing-md);
+  border: 1px solid var(--kiro-frame-border);
+  border-radius: var(--radius-md);
+  background-color: var(--vscode-editorWidget-background, #252526);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+  color: var(--vscode-foreground, #fff);
+}
+.kiro-confirm-dialog::backdrop {
+  background-color: #0006;
+}
+.kiro-confirm-dialog-title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vscode-foreground, #fff);
+}
+.kiro-confirm-dialog-body {
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+  color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.7));
+}
+.kiro-confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+.kiro-confirm-dialog-button {
+  flex-shrink: 0;
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: var(--radius-sm);
+  background-color: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #fff);
+  font-size: var(--text-xs, 12px);
+  cursor: pointer;
+}
+.kiro-confirm-dialog-button:hover {
+  background-color: var(--vscode-button-secondaryHoverBackground, #45494e);
+}
+.kiro-confirm-dialog-button[data-variant="danger"] {
+  background-color: var(
+    --vscode-statusBarItem-errorBackground,
+    var(--vscode-button-secondaryBackground, #3a3d41)
+  );
+  color: var(--vscode-statusBarItem-errorForeground, #fff);
+}
+.kiro-confirm-dialog-button[data-variant="danger"]:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, currentColor 12%, transparent),
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+}
+.kiro-confirm-dialog-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
 }

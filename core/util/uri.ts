@@ -87,7 +87,12 @@ export function findUriInDirs(
 export function getUriPathBasename(uri: string): string {
   const path = getCleanUriPath(uri);
   const basename = path.split("/").pop() || "";
-  return decodeURIComponent(basename);
+  const decoded = decodeURIComponent(basename);
+  // Windows drive paths like "H:\TestB.txt" are parsed by URI.parse as scheme
+  // "H:" with an encoded path "%5CTestB.txt". After decoding, strip any
+  // leading backslash (and split on "\" just in case) so only the filename
+  // remains, matching Kiro's file cards.
+  return decoded.split("\\").pop() || "";
 }
 
 export function getFileExtensionFromBasename(basename: string) {

@@ -77,6 +77,12 @@ describe("uri utils", () => {
       expect(getUriPathBasename("file:///path/to/folder/")).toBe("folder");
     });
 
+    it("should get basename from Windows drive paths", () => {
+      expect(getUriPathBasename("H:\\TestB.txt")).toBe("TestB.txt");
+      expect(getUriPathBasename("H:\\dir\\sub\\TestB.txt")).toBe("TestB.txt");
+      expect(getUriPathBasename("file:///H:/TestB.txt")).toBe("TestB.txt");
+    });
+
     it("should get URI file extension", () => {
       expect(getUriFileExtension("file:///path/to/file.TXT")).toBe("txt");
       expect(getUriFileExtension("file:///path/to/file")).toBe("");

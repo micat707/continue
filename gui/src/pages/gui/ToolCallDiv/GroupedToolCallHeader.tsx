@@ -35,10 +35,6 @@ export function GroupedToolCallHeader({
       aria-label={open ? "Collapse" : "Expand"}
       onClick={onToggle}
     >
-      <span
-        aria-hidden="true"
-        style={{ display: "inline-block", width: 10, flexShrink: 0 }}
-      />
       <i className="kiro-icon codicon codicon-chevron-right collapsible-chevron" />
       <span className="collapsible-label">{label}</span>
     </button>
