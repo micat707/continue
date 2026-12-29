@@ -61,13 +61,18 @@
    frame — "看不全". Mirror Kiro by letting the column shrink and clipping any
    horizontal overflow here instead. */
 .kiro-chat-scroll {
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  /* `clip` (not `hidden`): hidden only hides the scrollbar but still allows
-     PROGRAMMATIC horizontal scrolling — a stray scrollIntoView (e.g. tab
-     focus) shifted the whole column sideways and clipped the right edge.
-     `clip` forbids scrolling entirely and resets any existing offset. */
-  overflow-x: clip;
+  /* Align with Kiro's session-view-content: the 8px gutter lives on the
+     SCROLL CONTAINER itself (padding: 8px), so DevTools / box model shows a
+     symmetric padding frame just like Kiro. overflow-x is `auto` (Kiro uses
+     auto/auto) rather than `clip`: a clip/hidden scroll container collapses
+     its END (right) padding into the overflow region when a child exceeds the
+     column, eating the right gutter and clipping right-aligned labels. All
+     children are constrained to the content width (no horizontal overflow),
+     so `auto` never produces a horizontal scrollbar here. */
+  overflow-x: auto;
   overflow-y: auto;
   /* Restored markdown/tool cards must not make the browser adjust scrollTop
      behind our bottom-pin; that showed up as visible jitter on session load. */
@@ -77,12 +82,12 @@
      removed so the chat body flows straight into the input. */
   border-bottom: none !important;
 
-  /* NOTE: the left/right 8px gutter is NOT applied here. A scroll/clip
-     container (overflow-x: clip) collapses its END padding (right) into the
-     overflow region when any child is wider than the column, so the right
-     gutter vanishes and a right-aligned item (the Model label) gets shoved
-     past the viewport and clipped. Instead the gutter lives on the content
-     elements (.thread-message / footer) below, where it can't be eaten. */
+  /* Container-level 8px left/right gutter (Kiro: session-view-content
+     padding: 8px). Top uses Chat.tsx's pt-[8px]; bottom is set dynamically by
+     useAutoScroll as an inline paddingBottom (reserve band for the composer),
+     so only set left/right here to avoid clobbering that. */
+  padding-left: 8px;
+  padding-right: 8px;
   /* Kiro's chat column uses a container-level 8px gutter on BOTH sides
      (its bar/input container uses `padding: var(--spacing-md)` = 8px). The
      main input keeps its own px-2 = 8px, so message column + input share
@@ -171,12 +176,12 @@
 
 /* Assistant messages: Kiro renders agent replies as PLAIN text on the editor
    background (no card, no border) — only the user message gets a filled
-   block. The 8px left/right gutter is applied HERE (not on the scroll
-   container) so the right gutter survives the overflow-x:clip and the
-   right-aligned Model label stays fully visible inside the column. */
+   block. The 8px left/right gutter now lives on .kiro-chat-scroll itself
+   (matching Kiro's session-view-content padding), so no per-message padding
+   is needed here. */
 .kiro-chat-scroll .thread-message {
   margin: 6px 0;
-  padding: 0 8px;
+  padding: 0;
 }
 
 /* User turns: Kiro right-aligns the user message as a fit-content dark
@@ -190,13 +195,11 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  /* Right edge must line up with the assistant column: .thread-message gives
-     assistant turns a 10px gutter and the footer adds 4px more to sit flush
-     with the reply text, so the "Model:" label ends 14px from the container.
-     User bubbles are NOT inside .thread-message, so reproduce that 14px here
-     (10px gutter + 4px footer compensation) — plus 10px on the left to keep
-     the same column gutter on both sides. */
-  padding: 2px 14px 2px 10px;
+  /* Container .kiro-chat-scroll provides the full 8px left/right gutter
+     (matching Kiro's session-view-content padding: 8px), so no extra padding
+     here — the right-aligned bubble ends 8px from the container edge, flush
+     with the assistant column and footer. */
+  padding: 2px 0;
 }
 
 /* User turns: Kiro right-aligns the user message as a fit-content dark
@@ -528,16 +531,19 @@
 }
 
 /* Kiro message header (.agent-message-meta): avatar + "Kiro" role label
-   above assistant turns. Kiro indents this row only slightly (~15px) from the
-   panel edge. The column already insets 8px via .kiro-chat-scroll, so a
-   further 8px margin keeps the header ~16px from the edge, matching Kiro. */
+   above assistant turns. Kiro's meta row is 36px tall (36x36 avatar with 6px
+   padding around a 24px face), left-aligned at the same 8px gutter as the
+   Included Steering collapsible and the reply body (see kiro_ref /
+   9223 CDP: meta/collapsible/body all left=8). No extra left margin here —
+   .thread-message already provides the 8px gutter. */
 .kiro-message-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 4px 8px;
+  height: 36px;
+  margin: 0;
   font-size: 13px;
-  line-height: 1.2;
+  line-height: 19.5px;
 }
 
 .kiro-message-header .kiro-message-author {
@@ -549,14 +555,17 @@
   color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.7));
 }
 
-/* Circular Kiro head avatar to the left of the author name */
+/* Circular Kiro head avatar to the left of the author name: 36x36 box with
+   6px padding so the 24px face sits centered, matching Kiro's .agent-message-avatar */
 .kiro-message-header .kiro-message-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  width: 36px;
+  height: 36px;
+  padding: 6px;
+  box-sizing: border-box;
 }
 
 .kiro-message-header .kiro-message-avatar svg {
@@ -2694,15 +2703,12 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   word-wrap: break-word;
 }
 
-/* Included Steering / context peek rendered as a sibling BELOW the user
-   bubble (mirroring kiro_ref/steering_dom.html, where .collapsible-container
-   is outside .user-message). Keeping it out of the bubble's fit-content column
-   stops the wide steering row from stretching the bubble and leaving a blank
-   gap to the right of the message text. */
+/* Context peek rendered as a sibling BELOW the user bubble. The 8px gutter
+   now lives on .kiro-chat-scroll itself, so no horizontal padding here. */
 .kiro-user-peek {
   display: flex;
   flex-direction: column;
-  padding: 0 8px;
+  padding: 0;
   margin-top: 4px;
   min-width: 0;
 }
@@ -2725,16 +2731,27 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   background: inherit;
   color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.7));
   font-size: calc(var(--vscode-font-size, 13px) - 2px);
+  line-height: 16.5px;
   cursor: pointer;
 }
 .kiro-collapsible-toggle:hover {
   color: var(--vscode-foreground, #ffffff);
 }
 .kiro-collapsible-chevron {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
   transition: transform 0.2s ease-in;
+}
+
+/* Kiro spacing: 6px between the 36px agent-meta row and the Included Steering
+   collapsible, 5px between the collapsible and the reply body. Scope to the
+   assistant thread-message so the user-side ContextItemsPeek is untouched. */
+.kiro-chat-scroll .thread-message > .kiro-collapsible-container {
+  margin-top: 6px;
+}
+.kiro-chat-scroll .thread-message > .kiro-collapsible-container + div {
+  margin-top: 5px;
 }
 .kiro-collapsible-container[data-open="true"] .kiro-collapsible-chevron {
   transform: rotate(90deg);

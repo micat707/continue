@@ -607,6 +607,19 @@ export function Chat() {
     [history],
   );
 
+  // Kiro places "Included Steering" AFTER the agent avatar/name row, above the
+  // reply body (see kiro_ref/steering_dom.html: agent-message-meta →
+  // collapsible-container). Continue stores appliedRules on the user item, so
+  // render them inside the first assistant reply of that turn, right below its
+  // MessageHeader.
+  const firstAssistantAfterFirstUserIndex = useMemo(() => {
+    if (firstUserMessageIndex < 0) return -1;
+    for (let i = firstUserMessageIndex + 1; i < history.length; i++) {
+      if (history[i].message.role === "assistant") return i;
+    }
+    return -1;
+  }, [history, firstUserMessageIndex]);
+
   const renderChatHistoryItem = useCallback(
     (item: ChatHistoryItemWithMessageId, index: number) => {
       const {
@@ -708,23 +721,15 @@ export function Chat() {
                 />
               </div>
             </div>
-            {/* Kiro renders "Included Steering" as a sibling OUTSIDE the user
-              bubble (see kiro_ref/steering_dom.html), not inside its fit-content
-              column. Keeping it inside made the wide steering-outcome row
-              (file chip ~322px) stretch the bubble past the text line (~226px)
-              and leave an empty gap to the right of the message. */}
+            {/* Context items stay as a sibling outside the user bubble so the
+              wide row never stretches the fit-content bubble. "Included Steering"
+              (RulesPeek) is rendered below the agent avatar in the first
+              assistant reply, matching Kiro's DOM order. */}
             {/* `!!` is required: without it the condition evaluates to the
-              NUMBER 0 when both lists are empty (appliedRules.length /
-              contextItems.length), and React renders a literal "0" text node
-              right after the user bubble. */}
-            {!!(
-              (index === firstUserMessageIndex && appliedRules?.length) ||
-              contextItems?.length
-            ) && (
+              NUMBER 0 when contextItems is empty, and React renders a literal
+              "0" text node right after the user bubble. */}
+            {!!contextItems?.length && (
               <div className="kiro-user-peek">
-                {index === firstUserMessageIndex && (
-                  <RulesPeek appliedRules={appliedRules} />
-                )}
                 <ContextItemsPeek
                   contextItems={contextItems}
                   isCurrentContextPeek={isLastUserInput(index)}
@@ -745,6 +750,15 @@ export function Chat() {
             {/* Always render assistant content through normal path */}
             <div className="thread-message">
               {showHeader && <MessageHeader />}
+              {/* Kiro places "Included Steering" between the agent avatar row
+                and the reply body (kiro_ref/steering_dom.html), not above the
+                avatar. appliedRules live on the user item, so pull them from
+                the first user message for this first assistant reply. */}
+              {showHeader && index === firstAssistantAfterFirstUserIndex && (
+                <RulesPeek
+                  appliedRules={history[firstUserMessageIndex]?.appliedRules}
+                />
+              )}
               <TimelineItem
                 item={item}
                 iconElement={
@@ -835,6 +849,7 @@ export function Chat() {
       sendInput,
       isLastUserInput,
       firstUserMessageIndex,
+      firstAssistantAfterFirstUserIndex,
       history,
       stepsOpen,
       isStreaming,
