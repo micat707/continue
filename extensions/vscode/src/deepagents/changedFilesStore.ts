@@ -133,19 +133,21 @@ export async function writeSnapshot(
   return hash;
 }
 
-/** Read one snapshot by hash; undefined if missing. */
+/** Read one snapshot by hash; falls back to the legacy extensionless name. */
 export async function readSnapshot(
   sessionId: string | undefined,
   hash: string,
+  extension = "",
 ): Promise<string | undefined> {
-  try {
-    return await fs.readFile(
-      path.join(getSnapshotsRoot(sessionId), hash),
-      "utf8",
-    );
-  } catch {
-    return undefined;
+  const root = getSnapshotsRoot(sessionId);
+  for (const name of extension ? [hash + extension, hash] : [hash]) {
+    try {
+      return await fs.readFile(path.join(root, name), "utf8");
+    } catch {
+      // try next candidate
+    }
   }
+  return undefined;
 }
 
 /** Stable file path for a snapshot hash (for `vscode.diff` real `file:` URIs). */
@@ -160,15 +162,19 @@ export function snapshotPathForHash(
 async function hashToContent(
   sessionId: string,
   hash?: string,
+  extension = "",
 ): Promise<string | undefined> {
-  return hash ? readSnapshot(sessionId, hash) : undefined;
+  return hash ? readSnapshot(sessionId, hash, extension) : undefined;
 }
 
 async function contentToHash(
   sessionId: string,
   content?: string,
+  extension = "",
 ): Promise<string | undefined> {
-  return content === undefined ? undefined : writeSnapshot(sessionId, content);
+  return content === undefined
+    ? undefined
+    : writeSnapshot(sessionId, content, extension);
 }
 
 /** Load one session's file changes (empty if never persisted). */
@@ -183,12 +189,13 @@ export async function loadChangedFiles(
     const result: SessionChangedFile[] = [];
     for (const f of stored) {
       if (!f?.filepath) continue;
+      const ext = path.extname(f.filepath);
       const turns: ChangedFileTurn[] | undefined = f.turns
         ? await Promise.all(
             f.turns.map(async (t) => ({
               turnId: t.turnId,
-              beforeContent: await hashToContent(sessionId, t.beforeHash),
-              afterContent: await hashToContent(sessionId, t.afterHash),
+              beforeContent: await hashToContent(sessionId, t.beforeHash, ext),
+              afterContent: await hashToContent(sessionId, t.afterHash, ext),
               ...(t.undone ? { undone: true } : {}),
             })),
           )
@@ -202,8 +209,12 @@ export async function loadChangedFiles(
               newContent: turns[turns.length - 1].afterContent,
             }
           : {
-              originalContent: await hashToContent(sessionId, f.originalHash),
-              newContent: await hashToContent(sessionId, f.newHash),
+              originalContent: await hashToContent(
+                sessionId,
+                f.originalHash,
+                ext,
+              ),
+              newContent: await hashToContent(sessionId, f.newHash, ext),
             }),
       });
     }
@@ -224,12 +235,17 @@ export async function saveChangedFiles(
     await fs.mkdir(storeRoot, { recursive: true });
     const stored: StoredChangedFile[] = await Promise.all(
       files.map(async (f): Promise<StoredChangedFile> => {
+        const ext = path.extname(f.filepath);
         const turns: StoredTurn[] | undefined = f.turns
           ? await Promise.all(
               f.turns.map(async (t) => ({
                 turnId: t.turnId,
-                beforeHash: await contentToHash(sessionId, t.beforeContent),
-                afterHash: await contentToHash(sessionId, t.afterContent),
+                beforeHash: await contentToHash(
+                  sessionId,
+                  t.beforeContent,
+                  ext,
+                ),
+                afterHash: await contentToHash(sessionId, t.afterContent, ext),
                 ...(t.undone ? { undone: true } : {}),
               })),
             )
@@ -239,8 +255,12 @@ export async function saveChangedFiles(
           ...(turns && turns.length > 0
             ? { turns }
             : {
-                originalHash: await contentToHash(sessionId, f.originalContent),
-                newHash: await contentToHash(sessionId, f.newContent),
+                originalHash: await contentToHash(
+                  sessionId,
+                  f.originalContent,
+                  ext,
+                ),
+                newHash: await contentToHash(sessionId, f.newContent, ext),
               }),
         };
       }),
