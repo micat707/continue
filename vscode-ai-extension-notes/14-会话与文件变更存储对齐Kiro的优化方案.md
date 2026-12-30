@@ -138,7 +138,7 @@ Kiro 路径 `~/.kiro/sessions/<workspaceHash>/sess_<sessionId>/`：
 
 - 测试：`core/util/history.test.ts`（18）、`core/util/history_layout.vitest.ts`（按新布局更新，4）、`extensions/vscode/src/deepagents/changedFilesStore.vitest.ts`（新增，验证内容寻址/去重/索引无正文）全部通过。
 - 类型检查：core/gui/vscode 扩展本次改动文件零新增错误（仅既有 `tools/registry.ts`、`shellIntegration` 等报错）。
-- 历史数据不迁移：原 `~/.continue` 下的配置、会话、以及旧 `~/.micat` feature 目录不会自动带过去，需要手动迁移或重新配置。
+- 历史数据不迁移：原 `~/.continue` 下的配置、会话、以及旧 `~/.micat` feature 目录不会自动带过去，需要手动迁移或重新配置 。
 - `migrateLegacyLayout` 仍保留但未触发（新根为空），可后续清理。
 - 修改 `core/util/paths.ts` 后用户已开启 watch 自动转译生效；GUI 走 vite 热更新；未启动开发实例。
 
