@@ -1,11 +1,12 @@
+import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import { BaseSessionMetadata } from "core";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
 import {
   activateSession,
   selectActiveSession,
 } from "../../redux/slices/sessionSlice";
-import { loadSession } from "../../redux/thunks/session";
+import { deleteSession, loadSession } from "../../redux/thunks/session";
 import { parseDate } from "../History/util";
 
 interface SessionListPanelProps {
@@ -34,8 +35,9 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
     (state) => selectActiveSession(state).id,
   );
   const panelRef = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState("");
 
-  const rows = useMemo(() => {
+  const allRows = useMemo(() => {
     const byId = new Map<string, SessionRow>();
 
     // Persisted sessions first (authoritative title + dateCreated).
@@ -70,6 +72,30 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
     );
   }, [allSessions, tabs, sessions]);
 
+  const rows = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q
+      ? allRows.filter((s) => (s.title ?? "").toLowerCase().includes(q))
+      : allRows;
+  }, [allRows, filter]);
+
+  // Kiro `useSessionHistory` splits by "is currently open", not by date:
+  // Active Sessions = open editor tabs, Session History = all other saved
+  // sessions. Both keep the global last-modified (here dateCreated) order and
+  // share the same filter.
+  const openIds = useMemo(
+    () => new Set(tabs.map((t) => t.sessionId).filter(Boolean)),
+    [tabs],
+  );
+  const activeRows = useMemo(
+    () => rows.filter((s) => openIds.has(s.sessionId)),
+    [rows, openIds],
+  );
+  const historyRows = useMemo(
+    () => rows.filter((s) => !openIds.has(s.sessionId)),
+    [rows, openIds],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -103,32 +129,99 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
     );
   };
 
+  const renderRow = (session: SessionRow) => (
+    <li key={session.sessionId}>
+      <div
+        className={`kiro-session-list-row${
+          session.sessionId === activeSessionId ? "active" : ""
+        }`}
+        onClick={() => openSession(session)}
+      >
+        <span className="kiro-session-list-row-icon">
+          <i className="kiro-icon codicon codicon-comment" />
+        </span>
+        <span className="kiro-session-list-row-indicator" />
+        <span className="kiro-session-list-row-content">
+          <span className="kiro-session-list-row-title">{session.title}</span>
+          <span className="kiro-session-list-row-date">
+            {parseDate(session.dateCreated).toLocaleString("en-US")}
+          </span>
+        </span>
+        {!session.isOpenTabOnly && (
+          <span className="kiro-session-list-row-actions">
+            <button
+              type="button"
+              className="kiro-session-list-row-action"
+              aria-label={`Delete ${session.title || "session"}`}
+              title={`Delete ${session.title || "session"}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void dispatch(deleteSession(session.sessionId));
+              }}
+            >
+              <i className="kiro-icon codicon codicon-trash" />
+            </button>
+          </span>
+        )}
+      </div>
+    </li>
+  );
+
   return (
     <div className="kiro-session-list-panel" ref={panelRef}>
-      <div className="kiro-session-list-section-header">
-        <span className="kiro-session-list-section-title">Active Sessions</span>
+      <div className="kiro-session-list-search">
+        <button
+          type="button"
+          className="kiro-session-list-back"
+          onClick={onClose}
+          aria-label="Back to chat"
+        >
+          <ArrowLeftIcon className="h-4 w-4" />
+        </button>
+        <div className="kiro-session-list-search-bar">
+          <label htmlFor="kiro-session-list-filter">
+            <i className="kiro-icon codicon codicon-search kiro-session-list-search-icon" />
+          </label>
+          <input
+            id="kiro-session-list-filter"
+            type="text"
+            className="kiro-session-list-search-input"
+            placeholder="Filter sessions…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
       </div>
       <div className="kiro-session-list-scroll">
-        {rows.length === 0 && (
-          <div className="kiro-session-list-empty">No sessions yet</div>
+        {activeRows.length > 0 && (
+          <>
+            <div className="kiro-session-list-section-header">
+              <span className="kiro-session-list-section-title">
+                Active Sessions
+              </span>
+            </div>
+            <ul className="kiro-session-list-section-list">
+              {activeRows.map(renderRow)}
+            </ul>
+          </>
         )}
-        {rows.map((session) => (
-          <button
-            key={session.sessionId}
-            type="button"
-            className={`kiro-session-list-row${
-              session.sessionId === activeSessionId ? "active" : ""
-            }`}
-            onClick={() => openSession(session)}
-          >
-            <span className="kiro-session-list-row-title">{session.title}</span>
-            <span className="kiro-session-list-row-date">
-              {parseDate(session.dateCreated).toLocaleString(undefined, {
-                hourCycle: "h23",
-              })}
-            </span>
-          </button>
-        ))}
+        {historyRows.length > 0 && (
+          <>
+            <div className="kiro-session-list-section-header">
+              <span className="kiro-session-list-section-title">
+                Session History
+              </span>
+            </div>
+            <ul className="kiro-session-list-section-list">
+              {historyRows.map(renderRow)}
+            </ul>
+          </>
+        )}
+        {rows.length === 0 && (
+          <div className="kiro-session-list-empty">
+            {filter.trim() ? "No matching sessions" : "No sessions yet"}
+          </div>
+        )}
       </div>
     </div>
   );

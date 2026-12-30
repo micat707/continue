@@ -28,10 +28,14 @@ function safeParseArray<T>(
 export class HistoryManager {
   list(options: ListHistoryOptions): BaseSessionMetadata[] {
     // Single source of truth: the per-workspace `sessions.json` indexes.
-    // When a workspace is requested, read only that workspace's index;
-    // otherwise aggregate all workspace indexes for a global view.
-    const filepaths = options.workspaceDirectory
-      ? [getWorkspaceSessionsListPath(options.workspaceDirectory)]
+    // Kiro's computeWorkspaceHash([]) === "_global": an explicitly empty
+    // workspaceDirectory means "no folder open", so read only the `_global`
+    // bucket — never aggregate other workspaces' sessions into it.
+    // Only when workspaceDirectory is omitted (undefined) do we aggregate all
+    // workspace indexes for a global view (used by tests / CLI).
+    const hasWorkspaceFilter = options.workspaceDirectory !== undefined;
+    const filepaths = hasWorkspaceFilter
+      ? [getWorkspaceSessionsListPath(options.workspaceDirectory!)]
       : this._allIndexPaths();
 
     let sessions: BaseSessionMetadata[] = [];
@@ -49,7 +53,7 @@ export class HistoryManager {
 
     // Newest first. Each index is chronological by creation; when aggregating
     // multiple workspaces, sort by dateCreated so cross-workspace order holds.
-    if (options.workspaceDirectory) {
+    if (hasWorkspaceFilter) {
       sessions = sessions.reverse();
     } else {
       sessions.sort(
@@ -57,9 +61,9 @@ export class HistoryManager {
       );
     }
 
-    // Filter by workspace directory if provided
-    if (options.workspaceDirectory) {
-      const target = options.workspaceDirectory.toLowerCase();
+    // Filter by workspace directory if provided (empty string => `_global` only)
+    if (hasWorkspaceFilter) {
+      const target = options.workspaceDirectory!.toLowerCase();
       sessions = sessions.filter(
         (session) =>
           typeof session.workspaceDirectory === "string" &&

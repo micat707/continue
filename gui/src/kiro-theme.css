@@ -3184,30 +3184,105 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
  * (.session-manager-content > .session-history), NOT a route to /history.
  * Fixed positioning keeps it inside the webview viewport while the chat
  * body/still-mounted input remain untouched behind it. */
+/* Aligned with Kiro `.session-history` / `.session-history-item`:
+ * sticky "Filter sessions..." search, "Active Sessions" section title, and
+ * rows with a chat-bubble icon + stacked title/date (date below title). */
 .kiro-session-list-panel {
+  --text-lg: calc(var(--vscode-font-size, 13px) + 3px);
+  --text-md: var(--vscode-font-size, 13px);
+  --text-sm: calc(var(--vscode-font-size, 13px) - 2px);
+  --color-text-primary: var(--vscode-foreground, #fff);
+  --color-text-tertiary: color-mix(
+    in srgb,
+    var(--vscode-foreground, #fff) 60%,
+    transparent
+  );
   position: fixed !important;
   inset: 35px 0 0 0 !important;
   z-index: 900 !important;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--vscode-editor-background, #211d25);
-  color: var(--vscode-foreground, #cccccc);
-  font-size: 13px;
+  background: var(
+    --vscode-sideBar-background,
+    var(--vscode-editor-background, #211d25)
+  );
+  color: var(--color-text-primary);
+  font-size: var(--vscode-font-size, 13px);
 }
-.kiro-session-list-section-header {
+.kiro-session-list-search {
   display: flex;
   align-items: center;
-  flex: 0 0 36px;
-  height: 36px;
-  padding: 0 8px;
-  box-sizing: border-box;
+  gap: var(--spacing-sm, 6px);
+  padding: var(--spacing-sm, 6px) var(--spacing-md, 8px);
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(
+    --vscode-sideBar-background,
+    var(--vscode-editor-background)
+  );
 }
-.kiro-session-list-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--vscode-descriptionForeground, #a9a7b0);
+.kiro-session-list-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--vscode-foreground, #cccccc);
+  cursor: pointer;
+}
+.kiro-session-list-back:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+/* Kiro `.kiro-search-bar`: absolute magnifier at left:8px, radius-lg (8px)
+ * input with padding-left:32px. The visible rounded frame comes from Kiro's
+ * global `input` rule: `outline-style:solid; outline-color:var(--color-border-primary)`
+ * (= `--vscode-input-border`, medium/3px), switching to `--vscode-focusBorder`
+ * on focus — not from `border` or `box-shadow`. */
+.kiro-session-list-search-bar {
+  display: flex;
+  align-items: center;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.kiro-session-list-search-bar > label {
+  display: flex;
+  position: absolute;
+  left: var(--spacing-md, 8px);
+  color: var(--vscode-input-placeholderForeground, #8c8996);
+  pointer-events: none;
+}
+.kiro-session-list-search-bar > label:has(+ input:focus) {
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+}
+.kiro-session-list-search-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+.kiro-session-list-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 6px 8px 6px 32px;
+  border: none;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--vscode-input-background, rgb(40, 36, 46));
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  font: inherit;
+  outline: solid var(--vscode-input-border, #4a464f);
+}
+.kiro-session-list-search-input:focus {
+  outline-color: var(--vscode-focusBorder, #9e61ff);
+}
+.kiro-session-list-search-input::placeholder {
+  color: var(--vscode-input-placeholderForeground, #8c8996);
 }
 .kiro-session-list-scroll {
   flex: 1;
@@ -3215,25 +3290,38 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   overflow-y: auto;
   scrollbar-width: thin;
 }
+.kiro-session-list-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm, 6px);
+  padding: var(--spacing-sm, 6px) var(--spacing-md, 8px);
+}
+.kiro-session-list-section-title {
+  font-size: var(--text-lg);
+  font-weight: 400;
+  color: var(--vscode-foreground, #fff);
+}
+.kiro-session-list-section-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
 .kiro-session-list-empty {
-  padding: 12px 8px;
-  color: var(--vscode-descriptionForeground, #8c8996);
-  font-size: 12px;
+  padding: var(--spacing-xl, 20px) var(--spacing-lg, 12px);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
 }
 .kiro-session-list-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: calc(100% - 8px);
-  min-height: 30px;
-  margin: 0 4px 2px;
-  padding: 4px 8px;
+  gap: var(--spacing-lg, 12px);
+  width: 100%;
+  padding: var(--spacing-sm, 6px) var(--spacing-lg, 12px);
   box-sizing: border-box;
   border: none;
-  border-radius: 4px;
   background: transparent;
-  color: inherit;
+  color: var(--color-text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -3242,19 +3330,72 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   background: var(--vscode-list-hoverBackground, #2a2531);
 }
 .kiro-session-list-row.active {
-  color: var(--vscode-focusBorder, #b080ff);
+  background: var(
+    --vscode-list-inactiveSelectionBackground,
+    rgba(128, 128, 128, 0.12)
+  );
 }
-.kiro-session-list-row-title {
+.kiro-session-list-row-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+  font-size: 16px;
+}
+.kiro-session-list-row-indicator {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-inline-end: var(--spacing-xs, 4px);
+  background-color: transparent;
+}
+.kiro-session-list-row-content {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs, 2px);
+}
+.kiro-session-list-row-title {
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--color-text-primary);
 }
 .kiro-session-list-row-date {
-  flex: 0 0 auto;
-  color: var(--vscode-descriptionForeground, #8c8996);
-  font-size: 11px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
+}
+/* Kiro `.session-history-item-actions`: hidden until row hover (0.2s ease-in). */
+.kiro-session-list-row-actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: var(--spacing-xxs, 2px);
+  opacity: 0;
+  transition: opacity 0.2s ease-in;
+}
+.kiro-session-list-row:hover .kiro-session-list-row-actions,
+.kiro-session-list-row:focus-within .kiro-session-list-row-actions {
+  opacity: 1;
+}
+.kiro-session-list-row-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--vscode-foreground, #cccccc);
+  font-size: 16px;
+  cursor: pointer;
+}
+.kiro-session-list-row-action:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
 }
 
 /* ---- Kiro-style confirmation dialog ----
