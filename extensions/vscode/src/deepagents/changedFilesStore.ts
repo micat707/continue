@@ -120,9 +120,10 @@ export function getSnapshotsRoot(sessionId?: string): string {
 export async function writeSnapshot(
   sessionId: string | undefined,
   content: string,
+  extension = "",
 ): Promise<string> {
   const hash = contentHash(content);
-  const target = path.join(getSnapshotsRoot(sessionId), hash);
+  const target = path.join(getSnapshotsRoot(sessionId), hash + extension);
   try {
     await fs.access(target);
   } catch {
@@ -151,8 +152,9 @@ export async function readSnapshot(
 export function snapshotPathForHash(
   sessionId: string | undefined,
   hash: string,
+  extension = "",
 ): string {
-  return path.join(getSnapshotsRoot(sessionId), hash);
+  return path.join(getSnapshotsRoot(sessionId), hash + extension);
 }
 
 async function hashToContent(

@@ -11,8 +11,6 @@ import {
   getSessionFilePath,
   getSessionMessagesPath,
   getSessionsFolderPath,
-  getSessionsListPath,
-  getWorkspaceSessionsFolderPath,
   getWorkspaceSessionsListPath,
 } from "./paths.js";
 function safeParseArray<T>(
@@ -28,97 +26,36 @@ function safeParseArray<T>(
 }
 
 export class HistoryManager {
-  private migrationDone = false;
-
-  /**
-   * One-time migration from the legacy flat layout (`sessions/<uuid>.json` +
-   * one global `sessions.json`) to the Kiro-style per-workspace layout
-   * (`sessions/<workspaceHash>/<uuid>.json`). Uses a marker file so it runs at
-   * most once per install. Originals are kept as a fallback, never deleted.
-   */
-  private migrateLegacyLayout(): void {
-    if (this.migrationDone) return;
-    this.migrationDone = true;
-
-    const root = getSessionsFolderPath();
-    const marker = path.join(root, ".workspace-migration-v1");
-    if (fs.existsSync(marker)) return;
-
-    try {
-      const listPath = getSessionsListPath();
-      const raw = fs.existsSync(listPath)
-        ? fs.readFileSync(listPath, "utf8")
-        : "[]";
-      const metadata = safeParseArray<BaseSessionMetadata>(raw) ?? [];
-
-      // Group legacy metadata by workspace so we can build each workspace's
-      // index file as well as copy the session bodies.
-      const byWorkspace = new Map<string, BaseSessionMetadata[]>();
-      for (const item of metadata) {
-        if (!item || typeof item.sessionId !== "string") continue;
-        const ws = item.workspaceDirectory ?? "";
-        const group = byWorkspace.get(ws) ?? [];
-        group.push(item);
-        byWorkspace.set(ws, group);
-
-        const legacyFile = path.join(root, `${item.sessionId}.json`);
-        if (!fs.existsSync(legacyFile)) continue;
-        const wsDir = getWorkspaceSessionsFolderPath(ws);
-        const targetFile = path.join(wsDir, `${item.sessionId}.json`);
-        if (!fs.existsSync(targetFile)) {
-          fs.copyFileSync(legacyFile, targetFile);
-        }
-      }
-
-      // Populate each workspace's index from its legacy metadata entries.
-      for (const [ws, group] of byWorkspace) {
-        const wsIndexPath = getWorkspaceSessionsListPath(ws);
-        let wsIndex: BaseSessionMetadata[] = [];
-        if (fs.existsSync(wsIndexPath)) {
-          wsIndex =
-            safeParseArray<BaseSessionMetadata>(
-              fs.readFileSync(wsIndexPath, "utf8"),
-            ) ?? [];
-        }
-        const existingIds = new Set(wsIndex.map((s) => s.sessionId));
-        for (const meta of group) {
-          if (!existingIds.has(meta.sessionId)) {
-            wsIndex.push(meta);
-          }
-        }
-        fs.writeFileSync(wsIndexPath, JSON.stringify(wsIndex, undefined, 2));
-      }
-
-      fs.writeFileSync(
-        marker,
-        JSON.stringify({ completedAt: new Date().toISOString() }),
-      );
-    } catch (e) {
-      console.warn(`Session workspace migration failed: ${e}`);
-    }
-  }
-
   list(options: ListHistoryOptions): BaseSessionMetadata[] {
-    this.migrateLegacyLayout();
+    // Single source of truth: the per-workspace `sessions.json` indexes.
+    // When a workspace is requested, read only that workspace's index;
+    // otherwise aggregate all workspace indexes for a global view.
+    const filepaths = options.workspaceDirectory
+      ? [getWorkspaceSessionsListPath(options.workspaceDirectory)]
+      : this._allIndexPaths();
 
-    // When a specific workspace is requested, read only that workspace's
-    // index (Kiro-style: only touch the relevant workspace's data).
-    const filepath = options.workspaceDirectory
-      ? getWorkspaceSessionsListPath(options.workspaceDirectory)
-      : getSessionsListPath();
-    if (!fs.existsSync(filepath)) {
-      return [];
+    let sessions: BaseSessionMetadata[] = [];
+    for (const filepath of filepaths) {
+      if (!fs.existsSync(filepath)) continue;
+      const content = fs.readFileSync(filepath, "utf8");
+      const parsed = safeParseArray<BaseSessionMetadata>(content) ?? [];
+      // Filter out old format
+      sessions.push(
+        ...parsed.filter(
+          (session: any) => typeof session.session_id !== "string",
+        ),
+      );
     }
-    const content = fs.readFileSync(filepath, "utf8");
 
-    let sessions = safeParseArray<BaseSessionMetadata>(content) ?? [];
-    sessions = sessions
-      .filter((session: any) => {
-        // Filter out old format
-        return typeof session.session_id !== "string";
-        // Reverse to show newest first; sessions.json is chronological by creation
-      })
-      .reverse();
+    // Newest first. Each index is chronological by creation; when aggregating
+    // multiple workspaces, sort by dateCreated so cross-workspace order holds.
+    if (options.workspaceDirectory) {
+      sessions = sessions.reverse();
+    } else {
+      sessions.sort(
+        (a, b) => Number(b.dateCreated ?? 0) - Number(a.dateCreated ?? 0),
+      );
+    }
 
     // Filter by workspace directory if provided
     if (options.workspaceDirectory) {
@@ -140,8 +77,6 @@ export class HistoryManager {
   }
 
   delete(sessionId: string) {
-    this.migrateLegacyLayout();
-
     // Remove the whole `sess_<sessionId>` folder (messages.jsonl + snapshots).
     const sessionFolder = findSessionFolderPath(sessionId);
     if (!sessionFolder) {
@@ -151,7 +86,7 @@ export class HistoryManager {
     }
     fs.rmSync(sessionFolder, { recursive: true, force: true });
 
-    // Remove from both the global master index and the per-workspace index.
+    // Remove the session from every workspace index.
     for (const listFile of this._allIndexPaths()) {
       if (!fs.existsSync(listFile)) continue;
       const raw = fs.readFileSync(listFile, "utf-8");
@@ -163,10 +98,10 @@ export class HistoryManager {
     }
   }
 
-  /** All sessions index files: the global master + every workspace's index. */
+  /** All per-workspace sessions index files (no global master index). */
   private _allIndexPaths(): string[] {
     const root = getSessionsFolderPath();
-    const paths: string[] = [getSessionsListPath()];
+    const paths: string[] = [];
     try {
       for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
@@ -185,7 +120,6 @@ export class HistoryManager {
 
   load(sessionId: string): Session {
     try {
-      this.migrateLegacyLayout();
       const messagesPath = findSessionFilePath(sessionId);
       if (!messagesPath || !fs.existsSync(messagesPath)) {
         throw new Error(`Session file for ${sessionId} does not exist`);
@@ -234,8 +168,6 @@ export class HistoryManager {
   }
 
   save(session: Session) {
-    this.migrateLegacyLayout();
-
     // Kiro-style layout: `<workspaceHash>/sess_<sessionId>/messages.jsonl`,
     // one ChatHistoryItem per line; snapshots live in the sibling `snapshots/`.
     const messagesPath = getSessionMessagesPath(
@@ -251,10 +183,10 @@ export class HistoryManager {
       (item) => item.message.role === "assistant",
     ).length;
 
-    // Update both the global master index and the per-workspace index so that
-    // list(all) and list(workspace) stay consistent.
+    // Single source of truth: only the per-workspace index. A global view is
+    // derived by aggregating these indexes in list(), so no duplicate master
+    // file needs to be maintained.
     for (const listFilePath of [
-      getSessionsListPath(),
       getWorkspaceSessionsListPath(session.workspaceDirectory ?? ""),
     ]) {
       try {

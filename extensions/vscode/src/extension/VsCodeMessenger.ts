@@ -355,12 +355,20 @@ export class VsCodeMessenger {
         );
 
       let beforeContent = originalContent;
+      let languageId: string | undefined;
       try {
-        const real = await resolveAgentRealPath(filepath);
+        // `filepath` from changedFiles is an absolute disk path; older callers
+        // pass a virtual `/...` path. Support both so we can read the real
+        // document's languageId (and expand the before snapshot).
+        let real = await resolveAgentRealPath(filepath);
+        if (!real && path.isAbsolute(filepath) && !filepath.startsWith("/")) {
+          real = filepath;
+        }
         if (real) {
           const doc = await vscode.workspace.openTextDocument(
             vscode.Uri.file(real),
           );
+          languageId = doc.languageId;
           const norm = (s: string) => s.replace(/\r\n/g, "\n");
           const text = norm(doc.getText());
           const at = text.indexOf(norm(newContent));
@@ -382,17 +390,42 @@ export class VsCodeMessenger {
       let beforeUri = virtualUri("before", beforeContent);
       let afterUri = virtualUri("after", newContent);
       try {
+        // Keep the source file's extension on the snapshot so VS Code infers
+        // the right language mode automatically — including after a reload when
+        // the diff tab is restored and setTextDocumentLanguage never runs.
+        const ext = path.extname(filepath || "") || "";
         const store = await getChangedFilesStore();
-        const beforeHash = await store.writeSnapshot(sessionId, beforeContent);
-        const afterHash = await store.writeSnapshot(sessionId, newContent);
+        const beforeHash = await store.writeSnapshot(
+          sessionId,
+          beforeContent,
+          ext,
+        );
+        const afterHash = await store.writeSnapshot(sessionId, newContent, ext);
         beforeUri = vscode.Uri.file(
-          store.snapshotPathForHash(sessionId, beforeHash),
+          store.snapshotPathForHash(sessionId, beforeHash, ext),
         );
         afterUri = vscode.Uri.file(
-          store.snapshotPathForHash(sessionId, afterHash),
+          store.snapshotPathForHash(sessionId, afterHash, ext),
         );
       } catch {
         // Snapshot store unavailable — keep virtual fallback.
+      }
+
+      // Snapshots are content-addressed files with no extension, so VS Code
+      // infers `plaintext` and loses syntax highlighting. Apply the real file's
+      // language mode to each snapshot document before opening the diff.
+      if (languageId && languageId !== "plaintext") {
+        for (const uri of [beforeUri, afterUri]) {
+          if (uri.scheme !== "file") continue;
+          try {
+            const doc = await vscode.workspace.openTextDocument(uri);
+            if (doc.languageId !== languageId) {
+              await vscode.languages.setTextDocumentLanguage(doc, languageId);
+            }
+          } catch {
+            // Best-effort: leave the snapshot at its inferred language.
+          }
+        }
       }
 
       await vscode.commands.executeCommand(

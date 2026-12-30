@@ -248,6 +248,7 @@ export function getSessionFilePath(sessionId: string): string {
   );
 }
 
+/** @deprecated No longer maintained; sessions are indexed per-workspace only. */
 export function getSessionsListPath(): string {
   const filepath = path.join(getSessionsFolderPath(), "sessions.json");
   if (!fs.existsSync(filepath)) {

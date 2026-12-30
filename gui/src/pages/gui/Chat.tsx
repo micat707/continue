@@ -535,6 +535,10 @@ export function Chat() {
         : selectedModelByRole.chat;
 
       if (!model) {
+        void ideMessenger.ide.showToast(
+          "error",
+          "未配置 chat 模型，消息无法发送。请先到模型设置中配置并选择一个 chat 模型。",
+        );
         return;
       }
 

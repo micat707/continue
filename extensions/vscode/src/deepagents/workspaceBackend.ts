@@ -513,10 +513,30 @@ export function getEffectiveRoots(override?: string): WorkspaceFolderInfo[] {
  * REAL filesystem (everything else, including extra trusted dirs and
  * out-of-workspace paths).
  */
-export function inWorkspaceFolders(path: string, override?: string): boolean {
-  const n = normalizeForApproval(path);
+export function inWorkspaceFolders(
+  rawPath: string,
+  override?: string,
+): boolean {
+  const n = normalizeForApproval(rawPath);
   if (!n) return false;
-  const realRootMatch = getEffectiveRoots(override).some((r) => {
+  const roots = getEffectiveRoots(override);
+  // Some models emit relative paths (e.g. "src/main/...") even though tools are
+  // driven with virtual or absolute paths. Resolve relative paths against the
+  // effective workspace roots before classifying so in-workspace relative reads
+  // aren't mistaken for outside paths. path.resolve normalizes ".." escapes, so
+  // a relative path that leaves every root (e.g. "../../secret") stays outside.
+  const isVirtual = n.startsWith("/");
+  const isWindowsAbs = /^[a-z]:(\/|$)/.test(n);
+  if (!isVirtual && !isWindowsAbs) {
+    const rel = rawPath.trim().replace(/\\/g, "/");
+    return roots.some((r) => {
+      const base = r.path.replace(/\\/g, "/");
+      const abs = normalizeForApproval(path.resolve(base, rel));
+      const rn = normalizeForApproval(base);
+      return abs === rn || abs.startsWith(rn + "/");
+    });
+  }
+  const realRootMatch = roots.some((r) => {
     const rn = normalizeForApproval(r.path);
     return n === rn || n.startsWith(rn + "/");
   });
