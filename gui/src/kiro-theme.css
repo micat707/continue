@@ -1106,6 +1106,12 @@
   font-size: 12px;
 }
 
+/* Whole-session variant floats above the composer: only adjust placement,
+   keeping the exact same border / background / typography as the inline card. */
+.session-changes-summary--session {
+  margin: 0 0 4px 0;
+}
+
 .session-changes-title {
   font-weight: 600;
   color: var(--vscode-foreground, #fff);
@@ -1226,12 +1232,22 @@
   min-width: 0;
 }
 
+/* Right-aligned group holding the kind badge + revert button so they always
+   share the same baseline and column regardless of file name length. */
+.session-changes-file-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Kiro-style added/modified/deleted badge (mirrors .diff-summary-added/deleted) */
 .session-changes-file-kind {
   flex: 0 0 auto;
-  font-size: 10px;
-  line-height: 1;
-  padding: 2px 4px;
+  font-size: 11px;
+  line-height: normal;
+  padding: 0 4px;
   border-radius: 3px;
   font-weight: 600;
   white-space: nowrap;
@@ -1263,8 +1279,6 @@
 
 .session-changes-file-revert {
   flex: 0 0 auto;
-  margin-left: 8px;
-  margin-left: auto;
   background: none;
   border: none;
   padding: 0 4px;

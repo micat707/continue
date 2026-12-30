@@ -17,6 +17,9 @@ export interface ChangedFileTurn {
   turnId: string;
   beforeContent?: string; // undefined = file did not exist before this turn
   afterContent?: string;
+  /** True after the user reverted this turn's layer; a redo writes back
+   *  `afterContent` and clears the flag. Absent in older persisted data. */
+  undone?: boolean;
 }
 
 export interface SessionChangedFile {

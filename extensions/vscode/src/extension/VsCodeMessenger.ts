@@ -455,6 +455,37 @@ export class VsCodeMessenger {
       return files.length;
     });
 
+    // "Redo" counterpart to revertSessionChanges: write back the undone
+    // layer's `afterContent` (or delete the file if the turn had deleted it).
+    this.onWebview("restoreSessionChanges", async ({ data }) => {
+      const { restoreSessionChanges } = await getDeepAgentLLM();
+      const sid = (data as any)?.sessionId;
+      const filepaths = (data as any)?.filepaths as string[] | undefined;
+      const scope = (data as any)?.scope === "turn" ? "turn" : "session";
+      const turnId =
+        typeof (data as any)?.turnId === "string"
+          ? (data as any).turnId
+          : undefined;
+      if (!sid) return;
+      const files = await restoreSessionChanges(sid, filepaths, scope, turnId);
+      for (const f of files) {
+        const uri = vscode.Uri.file(f.filepath);
+        try {
+          if (typeof f.newContent === "string") {
+            await vscode.workspace.fs.writeFile(
+              uri,
+              Buffer.from(f.newContent, "utf8"),
+            );
+          } else {
+            await vscode.workspace.fs.delete(uri, { useTrash: true });
+          }
+        } catch {
+          // File may be outside the workspace / already deleted — best effort.
+        }
+      }
+      return files.length;
+    });
+
     this.onWebview("applyToFile", async ({ data }) => {
       const [verticalDiffManager, configHandler] = await Promise.all([
         verticalDiffManagerPromise,

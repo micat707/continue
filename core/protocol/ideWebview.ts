@@ -79,6 +79,43 @@ export type ToIdeFromWebviewProtocol = ToIdeFromWebviewOrCoreProtocol & {
     { sessionId?: string },
     { filepath: string; originalContent?: string; newContent?: string }[],
   ];
+  /** GUI → IDE: per-session changed-file records, including per-turn layers
+   *  and their `undone` flag (used by the inline per-turn summary). */
+  getSessionChangedFiles: [
+    { sessionId?: string },
+    {
+      filepath: string;
+      originalContent?: string;
+      newContent?: string;
+      turns?: Array<{
+        turnId: string;
+        beforeContent?: string;
+        afterContent?: string;
+        undone?: boolean;
+      }>;
+    }[],
+  ];
+  /** GUI → IDE: revert changed-file layers (mark `undone`) and write back the
+   *  pre-change content on disk; pairs with `restoreSessionChanges`. */
+  revertSessionChanges: [
+    {
+      sessionId: string;
+      filepaths?: string[];
+      scope?: "turn" | "session";
+      turnId?: string;
+    },
+    number | void,
+  ];
+  /** GUI → IDE: redo a reverted layer by writing back its `afterContent`. */
+  restoreSessionChanges: [
+    {
+      sessionId: string;
+      filepaths?: string[];
+      scope?: "turn" | "session";
+      turnId?: string;
+    },
+    number | void,
+  ];
   "edit/sendPrompt": [
     {
       prompt: MessageContent;

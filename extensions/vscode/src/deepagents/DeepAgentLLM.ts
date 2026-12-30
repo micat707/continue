@@ -64,6 +64,7 @@ import * as path from "path";
 import * as fs from "fs";
 import {
   SessionChangedFile as PersistedChangedFile,
+  type ChangedFileTurn,
   loadChangedFiles,
   saveChangedFiles,
   setChangedFilesStoreRoot,
@@ -225,7 +226,19 @@ async function ensureSessionLoaded(sessionId: string): Promise<void> {
   if (persisted.length === 0) return;
   const map = getSessionChangedFilesMap(sessionId);
   for (const f of persisted) {
-    if (f?.filepath) map.set(f.filepath, f);
+    if (!f?.filepath) continue;
+    // Normalize legacy records (session-level snapshot without `turns`) into
+    // a single layer so revert/redo can mark `undone` instead of deleting them.
+    if (!f.turns || f.turns.length === 0) {
+      f.turns = [
+        {
+          turnId: "legacy",
+          beforeContent: f.originalContent,
+          afterContent: f.newContent,
+        },
+      ];
+    }
+    map.set(f.filepath, f);
   }
 }
 
@@ -277,17 +290,43 @@ export async function getSessionChangedFiles(
   return result;
 }
 
+/** Resolve the index of the layer targeted by `turnId` (or the LAST active
+ *  layer when no turn id is given). Returns -1 when nothing matches. Legacy
+ *  sessions used random `turn-<uuid>` ids; a single layer unambiguously
+ *  belongs to that one turn. */
+function findTurnLayerIndex(turns: ChangedFileTurn[], turnId?: string): number {
+  if (turnId === undefined) {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (!turns[i].undone) return i;
+    }
+    return -1;
+  }
+  let idx = turns.findIndex((t) => t.turnId === turnId);
+  if (idx < 0 && turns.length === 1) idx = 0;
+  return idx;
+}
+
+/** Recompute session-level snapshots from active (non-undone) layers. */
+function refreshSessionSnapshots(f: SessionChangedFile): void {
+  const active = (f.turns ?? []).filter((t) => !t.undone);
+  f.originalContent = active.length ? active[0].beforeContent : undefined;
+  f.newContent = active.length
+    ? active[active.length - 1].afterContent
+    : undefined;
+}
+
 /**
- * Clear a session's changed-file record (used by the GUI's "Revert changes"
- * action after restoring the files on disk). Returns snapshots whose
+ * Mark a session's changed-file layers as undone (used by the GUI's "Revert"
+ * actions after restoring the files on disk). Returns snapshots whose
  * `originalContent` is the content the caller should write back to disk.
  *
- * `scope === "turn"` peels ONE turn layer of each matched file: if `turnId` is
- * given, that exact layer is removed; otherwise the LAST layer is peeled.
- * Returned `originalContent` is that layer's `beforeContent`, and remaining
- * layers stay in the map so other turns' edits are preserved.
- * `scope === "session"` (default) clears the whole record and returns the
- * session-level `originalContent` (first write's pre-content).
+ * `scope === "turn"` marks ONE turn layer of each matched file: if `turnId` is
+ * given, that exact layer is marked; otherwise the LAST active layer is marked.
+ * The layer is kept with `undone: true` (never spliced) so a "Redo" can write
+ * back its `afterContent`. Legacy records without `turns` are normalized to a
+ * single layer on load so they behave the same way.
+ * `scope === "session"` (default) marks all active layers of the matched files
+ * and returns the first active layer's `beforeContent`.
  */
 export async function clearSessionChangedFiles(
   sessionId: string,
@@ -312,67 +351,92 @@ export async function clearSessionChangedFiles(
     }
   }
 
-  if (scope === "turn") {
-    for (const key of matched) {
-      const f = map.get(key);
-      if (!f) continue;
-      const turns = f.turns;
-      if (!turns || turns.length === 0) {
-        // Legacy / no-layer record — fall back to full restore.
-        removed.push(f);
-        map.delete(key);
-        continue;
-      }
-      // Find the target layer: exact turnId when provided, else the last.
-      let idx = turns.length - 1;
-      if (turnId !== undefined) {
-        idx = turns.findIndex((t) => t.turnId === turnId);
-        // Legacy sessions used random `turn-<uuid>` ids; a single layer
-        // unambiguously belongs to that one turn.
-        if (idx < 0 && turns.length === 1) idx = 0;
-        if (idx < 0) continue; // this turn didn't touch this file
-      }
-      const [target] = turns.splice(idx, 1);
-      // Restore disk to THIS turn's pre-write content; keep other layers.
+  for (const key of matched) {
+    const f = map.get(key);
+    if (!f) continue;
+    let turns = f.turns;
+    if (!turns || turns.length === 0) {
+      // Defensive: normalize in case a record bypassed ensureSessionLoaded.
+      turns = [
+        {
+          turnId: "legacy",
+          beforeContent: f.originalContent,
+          afterContent: f.newContent,
+        },
+      ];
+      f.turns = turns;
+    }
+    if (scope === "turn") {
+      const idx = findTurnLayerIndex(turns, turnId);
+      if (idx < 0 || turns[idx].undone) continue;
+      const target = turns[idx];
+      target.undone = true;
       removed.push({ ...f, originalContent: target.beforeContent });
-      if (turns.length === 0) {
-        map.delete(key);
-      } else {
-        f.originalContent = turns[0].beforeContent;
-        f.newContent = turns[turns.length - 1].afterContent;
-        map.set(key, f);
-      }
+    } else {
+      const toUndo = turns.filter((t) => !t.undone);
+      if (toUndo.length === 0) continue;
+      for (const t of toUndo) t.undone = true;
+      removed.push({ ...f, originalContent: toUndo[0].beforeContent });
     }
-    if (map.size === 0) {
-      changedFilesBySession.delete(sessionId);
-      loadedSessions.delete(sessionId);
-    }
-    await saveChangedFiles(
-      sessionId,
-      Array.from(changedFilesBySession.get(sessionId)?.values() ?? []),
-    );
-  } else if (wanted) {
-    for (const key of matched) {
-      const f = map.get(key);
-      if (!f) continue;
-      removed.push(f);
-      map.delete(key);
-    }
-    if (map.size === 0) {
-      changedFilesBySession.delete(sessionId);
-      loadedSessions.delete(sessionId);
-    }
-    await saveChangedFiles(
-      sessionId,
-      Array.from(changedFilesBySession.get(sessionId)?.values() ?? []),
-    );
-  } else {
-    removed.push(...map.values());
-    changedFilesBySession.delete(sessionId);
-    loadedSessions.delete(sessionId);
-    await saveChangedFiles(sessionId, []);
+    refreshSessionSnapshots(f);
+    map.set(key, f);
   }
+
+  await saveChangedFiles(sessionId, Array.from(map.values()));
   return removed;
+}
+
+/**
+ * Redo a previously reverted layer: symmetric with `clearSessionChangedFiles`,
+ * returning snapshots whose `newContent` the caller should write back to disk,
+ * and clearing the `undone` flag so the GUI can toggle back to "Revert".
+ */
+export async function restoreSessionChanges(
+  sessionId: string,
+  filepaths?: string[],
+  scope: "turn" | "session" = "session",
+  turnId?: string,
+): Promise<SessionChangedFile[]> {
+  await ensureSessionLoaded(sessionId);
+  const map = changedFilesBySession.get(sessionId);
+  if (!map) return [];
+  const restored: SessionChangedFile[] = [];
+  const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+  const wanted =
+    filepaths && filepaths.length > 0
+      ? new Set(filepaths.map(norm))
+      : undefined;
+
+  for (const [key, f] of map.entries()) {
+    if (wanted && !wanted.has(norm(key)) && !wanted.has(norm(f.filepath))) {
+      continue;
+    }
+    const turns = f.turns;
+    if (!turns || turns.length === 0) continue;
+    const targets: ChangedFileTurn[] = [];
+    if (scope === "turn") {
+      const idx = turns.findIndex((t) => t.turnId === turnId);
+      const resolvedIdx = idx < 0 && turns.length === 1 ? 0 : idx;
+      if (resolvedIdx >= 0 && turns[resolvedIdx].undone) {
+        targets.push(turns[resolvedIdx]);
+      }
+    } else {
+      targets.push(...turns.filter((t) => t.undone));
+    }
+    if (targets.length === 0) continue;
+    for (const t of targets) t.undone = false;
+    // Replay in chronological order; the last restored layer's afterContent
+    // is the resulting disk content.
+    restored.push({
+      ...f,
+      newContent: targets[targets.length - 1].afterContent,
+    });
+    refreshSessionSnapshots(f);
+    map.set(key, f);
+  }
+
+  await saveChangedFiles(sessionId, Array.from(map.values()));
+  return restored;
 }
 
 /**

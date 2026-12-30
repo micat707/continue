@@ -27,6 +27,7 @@ interface ChangedFileTurn {
   turnId: string;
   beforeContent?: string;
   afterContent?: string;
+  undone?: boolean;
 }
 
 interface ChangedFile {
@@ -36,10 +37,23 @@ interface ChangedFile {
   turns?: ChangedFileTurn[];
 }
 
-/** The selected turn's net before/after for this file. If `turnId` is given,
- *  pick that exact layer (any turn, including historical ones); otherwise use
- *  the last layer. Falls back to the session-level snapshot for legacy records
- *  without `turns`. */
+/** Pick the layer belonging to `turnId` (or the last layer when omitted).
+ *  Falls back to the sole layer for legacy sessions recorded with random
+ *  `turn-<uuid>` ids, or undefined when no layer matches. */
+function turnLayer(
+  file: ChangedFile,
+  turnId?: string,
+): ChangedFileTurn | undefined {
+  const turns = file.turns;
+  if (!turns || turns.length === 0) return undefined;
+  const layer = turnId
+    ? turns.find((t) => t.turnId === turnId)
+    : turns[turns.length - 1];
+  return layer ?? (turns.length === 1 ? turns[0] : undefined);
+}
+
+/** The selected turn's net before/after for this file. Falls back to the
+ *  session-level snapshot for legacy records without `turns`. */
 function turnDiff(
   file: ChangedFile,
   turnId?: string,
@@ -47,30 +61,99 @@ function turnDiff(
   before: string | undefined;
   after: string | undefined;
 } {
-  const turns = file.turns;
-  if (turns && turns.length > 0) {
-    const layer = turnId
-      ? turns.find((t) => t.turnId === turnId)
-      : turns[turns.length - 1];
-    // Fallback for legacy sessions recorded with random `turn-<uuid>` ids:
-    // a file with a single layer unambiguously belongs to that one turn.
-    const resolved = layer ?? (turns.length === 1 ? turns[0] : undefined);
-    if (resolved) {
-      return { before: resolved.beforeContent, after: resolved.afterContent };
-    }
-    // Multiple legacy layers with no matching id — use session snapshot.
-    return { before: file.originalContent, after: file.newContent };
+  const layer = turnLayer(file, turnId);
+  if (layer) {
+    return { before: layer.beforeContent, after: layer.afterContent };
   }
   return { before: file.originalContent, after: file.newContent };
 }
 
+/** Whether the selected turn's layer has been reverted (eligible for redo). */
+function isTurnUndone(file: ChangedFile, turnId?: string): boolean {
+  return turnLayer(file, turnId)?.undone === true;
+}
+
+/** Parse the extension's `getSessionChangedFiles` response into GUI models. */
+function parseChangedFiles(result: any): ChangedFile[] {
+  const raw: any[] = Array.isArray(result?.content) ? result.content : [];
+  return raw.map((f) =>
+    typeof f === "string"
+      ? { filepath: f }
+      : {
+          filepath: String(f?.filepath ?? ""),
+          originalContent:
+            typeof f?.originalContent === "string"
+              ? f.originalContent
+              : undefined,
+          newContent:
+            typeof f?.newContent === "string" ? f.newContent : undefined,
+          turns: Array.isArray(f?.turns)
+            ? f.turns.map((t: any) => ({
+                turnId: String(t?.turnId ?? ""),
+                beforeContent:
+                  typeof t?.beforeContent === "string"
+                    ? t.beforeContent
+                    : undefined,
+                afterContent:
+                  typeof t?.afterContent === "string"
+                    ? t.afterContent
+                    : undefined,
+                undone: t?.undone === true,
+              }))
+            : undefined,
+        },
+  );
+}
+
+/** Whole-session net before/after for a file: first layer's before → last
+ *  layer's after. Undone layers are kept so the diff stays visible for redo.
+ *  Falls back to the session-level snapshot for legacy records. */
+function sessionDiff(file: ChangedFile): {
+  before: string | undefined;
+  after: string | undefined;
+} {
+  const turns = file.turns;
+  if (turns && turns.length > 0) {
+    return {
+      before: turns[0].beforeContent,
+      after: turns[turns.length - 1].afterContent,
+    };
+  }
+  return { before: file.originalContent, after: file.newContent };
+}
+
+function diffOf(
+  file: ChangedFile,
+  mode: "turn" | "session",
+  turnId?: string,
+): { before: string | undefined; after: string | undefined } {
+  return mode === "session" ? sessionDiff(file) : turnDiff(file, turnId);
+}
+
+/** Whether the file's changes are reverted (eligible for redo). */
+function isUndone(
+  file: ChangedFile,
+  mode: "turn" | "session",
+  turnId?: string,
+): boolean {
+  if (mode === "session") {
+    const turns = file.turns;
+    return !!turns && turns.length > 0 && turns.every((t) => t.undone);
+  }
+  return isTurnUndone(file, turnId);
+}
+
 export type ChangeKind = "added" | "modified" | "deleted" | undefined;
 
-/** Infer whether this turn added, modified, or deleted the file from its
+/** Infer whether the change added, modified, or deleted the file from its
  *  before/after snapshots: no `before` = new file, no `after` = deleted file,
  *  both present = modified. */
-function changeKind(file: ChangedFile, turnId?: string): ChangeKind {
-  const { before, after } = turnDiff(file, turnId);
+function changeKind(
+  file: ChangedFile,
+  mode: "turn" | "session",
+  turnId?: string,
+): ChangeKind {
+  const { before, after } = diffOf(file, mode, turnId);
   if (before === undefined && after !== undefined) return "added";
   if (before !== undefined && after === undefined) return "deleted";
   if (before !== undefined && after !== undefined) return "modified";
@@ -185,13 +268,17 @@ export function SessionChangesSummary({
   sessionKey,
   onlyPaths,
   turnId,
+  mode = "turn",
 }: {
   visible: boolean;
   sessionKey: string;
   onlyPaths?: string[];
   /** Stable id of the turn this summary belongs to (= triggering user message
-   *  index), used to select the exact layer for diff and revert. */
+   *  index), used to select the exact layer for diff and revert (turn mode). */
   turnId?: string;
+  /** "turn" = inline per-turn summary; "session" = whole-session summary above
+   *  the composer, whose diff and revert/redo span all turns. */
+  mode?: "turn" | "session";
 }) {
   const ideMessenger = useContext(IdeMessengerContext);
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
@@ -199,69 +286,54 @@ export function SessionChangesSummary({
   const [expanded, setExpanded] = useState(false);
   const [reverting, setReverting] = useState(false);
   const [revertingPath, setRevertingPath] = useState<string | null>(null);
-  const [confirmRevertAll, setConfirmRevertAll] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"revert" | "redo" | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!visible) {
       return;
     }
     let cancelled = false;
-    console.log(
-      `[SessionChanges] request | visible=${visible} | sessionKey=${sessionKey || "(none)"}`,
-    );
-    ideMessenger
-      .request("getSessionChangedFiles", { sessionId: sessionKey || undefined })
-      .then((result: any) => {
-        if (cancelled) return;
-        const raw: any[] = Array.isArray(result?.content) ? result.content : [];
-        const got: ChangedFile[] = raw.map((f) =>
-          typeof f === "string"
-            ? { filepath: f }
-            : {
-                filepath: String(f?.filepath ?? ""),
-                originalContent:
-                  typeof f?.originalContent === "string"
-                    ? f.originalContent
-                    : undefined,
-                newContent:
-                  typeof f?.newContent === "string" ? f.newContent : undefined,
-                turns: Array.isArray(f?.turns)
-                  ? f.turns.map((t: any) => ({
-                      turnId: String(t?.turnId ?? ""),
-                      beforeContent:
-                        typeof t?.beforeContent === "string"
-                          ? t.beforeContent
-                          : undefined,
-                      afterContent:
-                        typeof t?.afterContent === "string"
-                          ? t.afterContent
-                          : undefined,
-                    }))
-                  : undefined,
-              },
-        );
-        // Keep only files this specific reply touched (drops earlier turns'
-        // files that the session-level backend accumulates).
-        const scoped =
-          onlyPaths && onlyPaths.length > 0
-            ? got.filter((f) => pathMatches(f.filepath, onlyPaths))
-            : [];
-        console.log(
-          `[SessionChanges] response | sessionKey=${sessionKey || "(none)"} | all=${JSON.stringify(got.map((f) => f.filepath))} | scoped=${JSON.stringify(scoped.map((f) => f.filepath))}`,
-        );
-        setFiles(scoped);
-      })
-      .catch((e) => {
-        console.log(`[SessionChanges] error | ${e?.message ?? String(e)}`);
-        if (!cancelled) setFiles([]);
-      });
+    const loadFiles = () => {
+      console.log(
+        `[SessionChanges] request | visible=${visible} | sessionKey=${sessionKey || "(none)"}`,
+      );
+      ideMessenger
+        .request("getSessionChangedFiles", {
+          sessionId: sessionKey || undefined,
+        })
+        .then((result: any) => {
+          if (cancelled) return;
+          const got = parseChangedFiles(result);
+          // Turn mode keeps only files this specific reply touched; session
+          // mode shows every file changed in the whole conversation.
+          const scoped =
+            mode === "session"
+              ? got
+              : onlyPaths && onlyPaths.length > 0
+                ? got.filter((f) => pathMatches(f.filepath, onlyPaths))
+                : [];
+          console.log(
+            `[SessionChanges] response | sessionKey=${sessionKey || "(none)"} | all=${JSON.stringify(got.map((f) => f.filepath))} | scoped=${JSON.stringify(scoped.map((f) => f.filepath))}`,
+          );
+          setFiles(scoped);
+        })
+        .catch((e) => {
+          console.log(`[SessionChanges] error | ${e?.message ?? String(e)}`);
+          if (!cancelled) setFiles([]);
+        });
+    };
+    loadFiles();
+    window.addEventListener("session-changes-reverted", loadFiles);
     return () => {
       cancelled = true;
+      window.removeEventListener("session-changes-reverted", loadFiles);
     };
-  }, [visible, sessionKey, ideMessenger, onlyPaths]);
+  }, [visible, sessionKey, ideMessenger, onlyPaths, mode]);
 
   const groups = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<string, ChangedFile[]>();
     for (const f of files ?? []) {
       const key = classify(f.filepath);
       if (!map.has(key)) map.set(key, []);
@@ -273,7 +345,7 @@ export function SessionChangesSummary({
   // Click a changed file: open a diff using the before/after content cached
   // when the agent wrote the file. No git lookup needed — works for any path.
   const openFileDiff = (file: ChangedFile) => {
-    const { before, after } = turnDiff(file, turnId);
+    const { before, after } = diffOf(file, mode, turnId);
     const hasDiff = typeof before === "string" || typeof after === "string";
     if (hasDiff) {
       ideMessenger.post("showEditDiff", {
@@ -291,47 +363,51 @@ export function SessionChangesSummary({
     return null;
   }
 
-  const doRevertAll = () => {
-    setConfirmRevertAll(false);
-    if (reverting) return;
+  const allUndone = files.every((f) => isUndone(f, mode, turnId));
+  const scope = mode === "session" ? "session" : "turn";
+
+  const doToggleAll = () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (reverting || !action) return;
     setReverting(true);
     void ideMessenger
-      .request("revertSessionChanges", {
-        sessionId: sessionKey,
-        // Only peel THIS turn's layer of the listed files; earlier turns' edits
-        // (even on the same file) stay intact.
-        filepaths: files.map((f) => f.filepath),
-        scope: "turn",
-        turnId,
-      })
+      .request(
+        action === "redo" ? "restoreSessionChanges" : "revertSessionChanges",
+        {
+          sessionId: sessionKey,
+          // Turn mode affects only THIS turn's layer; session mode affects all
+          // layers of the listed files across the whole conversation.
+          filepaths: files.map((f) => f.filepath),
+          scope,
+          ...(scope === "turn" ? { turnId } : {}),
+        },
+      )
       .then(() => {
-        setFiles([]);
         window.dispatchEvent(new Event("session-changes-reverted"));
       })
       .catch(() => {})
       .finally(() => setReverting(false));
   };
 
-  const revertAll = (e: MouseEvent) => {
+  const toggleAll = (e: MouseEvent) => {
     e.stopPropagation();
     if (reverting) return;
-    setConfirmRevertAll(true);
+    setConfirmAction(allUndone ? "redo" : "revert");
   };
 
-  const revertOne = (file: ChangedFile) => {
+  const toggleOne = (file: ChangedFile) => {
     if (revertingPath) return;
+    const undone = isUndone(file, mode, turnId);
     setRevertingPath(file.filepath);
     void ideMessenger
-      .request("revertSessionChanges", {
+      .request(undone ? "restoreSessionChanges" : "revertSessionChanges", {
         sessionId: sessionKey,
         filepaths: [file.filepath],
-        scope: "turn",
-        turnId,
+        scope,
+        ...(scope === "turn" ? { turnId } : {}),
       })
       .then(() => {
-        setFiles((prev) =>
-          prev ? prev.filter((f) => f.filepath !== file.filepath) : prev,
-        );
         window.dispatchEvent(new Event("session-changes-reverted"));
       })
       .catch(() => {})
@@ -339,7 +415,13 @@ export function SessionChangesSummary({
   };
 
   return (
-    <div className="session-changes-summary">
+    <div
+      className={
+        mode === "session"
+          ? "session-changes-summary session-changes-summary--session"
+          : "session-changes-summary"
+      }
+    >
       <div
         className="session-changes-title session-changes-title-toggle"
         role="button"
@@ -353,15 +435,24 @@ export function SessionChangesSummary({
           }
         }}
       >
-        <span>本次文件修改汇总（{files.length}）</span>
+        <span>
+          {mode === "session" ? "本会话修改文件汇总" : "本轮文件修改汇总"}（
+          {files.length}）
+        </span>
         <span className="session-changes-header-actions">
           <button
             type="button"
             className="session-changes-revert-all"
             disabled={reverting}
-            onClick={revertAll}
+            onClick={toggleAll}
           >
-            {reverting ? "撤销中…" : "撤销全部"}
+            {reverting
+              ? allUndone
+                ? "重做中…"
+                : "撤销中…"
+              : allUndone
+                ? "重做全部"
+                : "撤销全部"}
           </button>
           <span className="session-changes-toggle">
             {expanded ? "收起 ▲" : "展开 ▼"}
@@ -378,20 +469,25 @@ export function SessionChangesSummary({
               label={cat.label}
               files={list}
               onOpen={openFileDiff}
-              onRevert={revertOne}
+              onToggle={toggleOne}
               revertingPath={revertingPath}
               turnId={turnId}
+              mode={mode}
             />
           );
         })}
       <KiroConfirmDialog
-        open={confirmRevertAll}
-        title="撤销全部修改"
-        body={`将恢复 ${files.length} 个文件的修改前内容，并删除新建文件。此操作不可恢复，确定继续吗？`}
-        confirmText="撤销全部"
+        open={confirmAction !== null}
+        title={confirmAction === "redo" ? "重做全部修改" : "撤销全部修改"}
+        body={
+          confirmAction === "redo"
+            ? `将恢复 ${files.length} 个文件到${mode === "session" ? "本会话" : "本轮"}修改后的内容，确定继续吗？`
+            : `将恢复 ${files.length} 个文件的修改前内容，并删除新建文件。之后可点击「重做」恢复，确定继续吗？`
+        }
+        confirmText={confirmAction === "redo" ? "重做全部" : "撤销全部"}
         cancelText="取消"
-        onConfirm={doRevertAll}
-        onCancel={() => setConfirmRevertAll(false)}
+        onConfirm={doToggleAll}
+        onCancel={() => setConfirmAction(null)}
       />
     </div>
   );
@@ -401,16 +497,18 @@ function FileGroup({
   label,
   files,
   onOpen,
-  onRevert,
+  onToggle,
   revertingPath,
   turnId,
+  mode,
 }: {
   label: string;
   files: ChangedFile[];
   onOpen: (file: ChangedFile) => void;
-  onRevert: (file: ChangedFile) => void;
+  onToggle: (file: ChangedFile) => void;
   revertingPath: string | null;
   turnId?: string;
+  mode: "turn" | "session";
 }) {
   const [open, setOpen] = useState(true);
 
@@ -427,55 +525,66 @@ function FileGroup({
       </div>
       {open && (
         <div className="session-changes-files">
-          {files.map((f) => (
-            <div
-              key={f.filepath}
-              className="session-changes-file"
-              title={`${f.filepath}\n（点击展示修改 diff）`}
-              onClick={() => onOpen(f)}
-            >
-              <span className="session-changes-file-icon">▤</span>
-              <span className="session-changes-file-name">
-                {shortName(f.filepath)}
-              </span>
-              {(() => {
-                const kind = changeKind(f, turnId);
-                if (!kind) return null;
-                const label =
-                  kind === "added"
-                    ? "新增"
-                    : kind === "deleted"
-                      ? "删除"
-                      : "修改";
-                return (
-                  <span
-                    className={`session-changes-file-kind kind-${kind}`}
-                    title={
-                      kind === "added"
-                        ? "本轮新增的文件"
-                        : kind === "deleted"
-                          ? "本轮删除的文件"
-                          : "本轮修改的文件"
-                    }
-                  >
-                    {label}
-                  </span>
-                );
-              })()}
-              <button
-                type="button"
-                className="session-changes-file-revert"
-                title="撤销此文件的修改"
-                disabled={revertingPath === f.filepath}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRevert(f);
-                }}
+          {files.map((f) => {
+            const undone = isUndone(f, mode, turnId);
+            const busy = revertingPath === f.filepath;
+            const kind = changeKind(f, mode, turnId);
+            const kindLabel =
+              kind === "added"
+                ? "新增"
+                : kind === "deleted"
+                  ? "删除"
+                  : kind === "modified"
+                    ? "修改"
+                    : null;
+            return (
+              <div
+                key={f.filepath}
+                className="session-changes-file"
+                title={`${f.filepath}\n（点击展示修改 diff）`}
+                onClick={() => onOpen(f)}
               >
-                {revertingPath === f.filepath ? "撤销中…" : "撤销"}
-              </button>
-            </div>
-          ))}
+                <span className="session-changes-file-icon">▤</span>
+                <span className="session-changes-file-name">
+                  {shortName(f.filepath)}
+                </span>
+                <span className="session-changes-file-actions">
+                  {kind && kindLabel && (
+                    <span
+                      className={`session-changes-file-kind kind-${kind}`}
+                      title={
+                        kind === "added"
+                          ? "本轮新增的文件"
+                          : kind === "deleted"
+                            ? "本轮删除的文件"
+                            : "本轮修改的文件"
+                      }
+                    >
+                      {kindLabel}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="session-changes-file-revert"
+                    title={undone ? "重做此文件的修改" : "撤销此文件的修改"}
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggle(f);
+                    }}
+                  >
+                    {busy
+                      ? undone
+                        ? "重做中…"
+                        : "撤销中…"
+                      : undone
+                        ? "重做"
+                        : "撤销"}
+                  </button>
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
