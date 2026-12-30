@@ -8,9 +8,9 @@ import {
   RuleFrontmatter,
 } from "@continuedev/config-yaml";
 import { IDE, RuleWithSource } from "../..";
+import { BRAND_DIR_NAME } from "../../util/constants";
 import { localPathToUri, localPathOrUriToPath } from "../../util/pathToUri";
 
-const KING_DIR_NAME = ".king";
 const STEERING_DIR_NAME = "steering";
 const AGENTS_MD_FILENAME = "AGENTS.md";
 const STEERING_SOURCE = "king-steering";
@@ -81,7 +81,7 @@ function findMarkdownFiles(dirPath: string, depth = 0): string[] {
  * auto-created on load so users always have a place to drop global rules.
  */
 function ensureGlobalSteeringDir(): string | undefined {
-  const dir = path.join(os.homedir(), KING_DIR_NAME, STEERING_DIR_NAME);
+  const dir = path.join(os.homedir(), BRAND_DIR_NAME, STEERING_DIR_NAME);
   try {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
@@ -281,7 +281,7 @@ export async function loadSteeringRules(ide: IDE): Promise<{
   for (const workspaceDir of workspaceDirs) {
     try {
       const wsPath = localPathOrUriToPath(workspaceDir);
-      const steeringDir = path.join(wsPath, KING_DIR_NAME, STEERING_DIR_NAME);
+      const steeringDir = path.join(wsPath, BRAND_DIR_NAME, STEERING_DIR_NAME);
       const files = findMarkdownFiles(steeringDir);
       for (const filePath of files) {
         const displayName = path

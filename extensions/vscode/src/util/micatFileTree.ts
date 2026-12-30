@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 
+import { BRAND_DIR_NAME } from "core/util/constants";
+
 /**
  * Kiro-style session-start file tree (mirrors Kiro's FileTreeSerializer
  * ve3/E5/Ie2/ke3, async variant for the GUI's micatGetFileTree RPC):
@@ -45,7 +47,7 @@ const EXCLUDED_DIRS = new Set([
   ".next",
   ".kiro",
   ".micat", // legacy config/steering dir
-  ".king", // current config/steering dir (Kiro excludes .kiro the same way)
+  BRAND_DIR_NAME, // current config/steering dir (Kiro excludes .kiro the same way)
   "tmp", // scratch/offload logs: noise in the tree
 ]);
 // Kiro's k4 file glob list (bundle @176847-176925), applied via fe3's endsWith

@@ -214,8 +214,11 @@ const changedFilesBySession = new Map<
 const loadedSessions = new Set<string>();
 
 /** Initialize disk persistence for changed-files (called once at activation). */
-export function setChangedFilesRoot(globalStoragePath: string): void {
-  setChangedFilesStoreRoot(globalStoragePath);
+export function setChangedFilesRoot(
+  globalStoragePath: string,
+  workspaceDir = "",
+): void {
+  setChangedFilesStoreRoot(globalStoragePath, workspaceDir);
 }
 
 /** Ensure a session's map is hydrated from disk before it is read. */

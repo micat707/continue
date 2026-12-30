@@ -295,6 +295,10 @@ export interface BaseSessionMetadata {
   dateCreated: string;
   workspaceDirectory: string;
   messageCount?: number;
+  /** Optional session-level fields carried in the per-workspace index. */
+  mode?: MessageModes;
+  chatModelTitle?: string | null;
+  usage?: SessionUsage;
 }
 
 export interface RangeInFile {

@@ -1,3 +1,5 @@
+import { BRAND_DIR_NAME } from "core/util/constants";
+
 import WorkspaceFilesPage from "./workspace/WorkspaceFilesPage";
 
 // Kiro-style frontmatter reference shown as comments in templates.
@@ -25,7 +27,7 @@ export default function Steering() {
     <WorkspaceFilesPage
       featureKey="steering"
       title="Steering"
-      description="Project guidance files that steer the agent. Workspace scope: <repo>/.king/steering/ (takes precedence). Global scope: ~/.king/steering/ (applies to all workspaces). Frontmatter decides when each file is loaded."
+      description={`Project guidance files that steer the agent. Workspace scope: <repo>/${BRAND_DIR_NAME}/steering/ (takes precedence). Global scope: ~/${BRAND_DIR_NAME}/steering/ (applies to all workspaces). Frontmatter decides when each file is loaded.`}
       enableGlobalScope
       template={`${FRONTMATTER_HINT}# Steering\n\nDescribe the conventions, tech stack, and constraints this project follows.\n`}
       templates={[

@@ -353,6 +353,7 @@ export function SessionChangesSummary({
         filepath: file.filepath,
         originalContent: before ?? "",
         newContent: after ?? "",
+        sessionId: sessionKey || undefined,
       });
     } else {
       ideMessenger.post("openFile", { path: file.filepath });

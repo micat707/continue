@@ -12,6 +12,7 @@ import dotenv from "dotenv";
 import { IdeType, SerializedContinueConfig } from "../";
 import { defaultConfig } from "../config/default";
 import Types from "../config/types";
+import { BRAND_DIR_NAME } from "./constants";
 
 dotenv.config();
 
@@ -33,7 +34,7 @@ const CONTINUE_GLOBAL_DIR = (() => {
       ? configPath
       : path.resolve(process.cwd(), configPath);
   }
-  return path.join(os.homedir(), ".continue");
+  return path.join(os.homedir(), BRAND_DIR_NAME);
 })();
 
 // export const DEFAULT_CONFIG_TS_CONTENTS = `import { Config } from "./types"\n\nexport function modifyConfig(config: Config): Config {
@@ -138,7 +139,7 @@ export function getWorkspaceHash(workspaceDirectory: string): string {
 }
 
 /**
- * Per-workspace sessions directory: `~/.continue/sessions/<workspaceHash>`.
+ * Per-workspace sessions directory: `~/.king/sessions/<workspaceHash>`.
  * Called for save; created on demand.
  */
 export function getWorkspaceSessionsFolderPath(
@@ -154,40 +155,97 @@ export function getWorkspaceSessionsFolderPath(
   return folder;
 }
 
-/**
- * Locate a session file by id across all workspace subdirectories, plus the
- * legacy flat layout (pre-migration). Returns undefined if not found.
- */
-export function findSessionFilePath(sessionId: string): string | undefined {
-  const sessionsRoot = getSessionsFolderPath();
-  const fileName = `${sessionId}.json`;
+/** Kiro-style per-session directory name: `sess_<sessionId>`. */
+export function getSessionDirName(sessionId: string): string {
+  return sessionId.startsWith("sess_") ? sessionId : `sess_${sessionId}`;
+}
 
-  // New layout: scan workspace subdirectories.
+/**
+ * Per-session folder: `~/.king/sessions/<workspaceHash>/sess_<sessionId>`.
+ * Created on demand.
+ */
+export function getSessionFolderPath(
+  sessionId: string,
+  workspaceDirectory: string,
+): string {
+  const folder = path.join(
+    getWorkspaceSessionsFolderPath(workspaceDirectory),
+    getSessionDirName(sessionId),
+  );
+  if (!fs.existsSync(folder)) {
+    fs.mkdirSync(folder, { recursive: true });
+  }
+  return folder;
+}
+
+/** `.../sess_<sessionId>/messages.jsonl` */
+export function getSessionMessagesPath(
+  sessionId: string,
+  workspaceDirectory: string,
+): string {
+  return path.join(
+    getSessionFolderPath(sessionId, workspaceDirectory),
+    "messages.jsonl",
+  );
+}
+
+/** `.../sess_<sessionId>/snapshots` (created on demand). */
+export function getSessionSnapshotsFolderPath(
+  sessionId: string,
+  workspaceDirectory: string,
+): string {
+  const folder = path.join(
+    getSessionFolderPath(sessionId, workspaceDirectory),
+    "snapshots",
+  );
+  if (!fs.existsSync(folder)) {
+    fs.mkdirSync(folder, { recursive: true });
+  }
+  return folder;
+}
+
+/**
+ * Locate a session folder by id across all workspace subdirectories.
+ * Returns undefined if not found.
+ */
+export function findSessionFolderPath(sessionId: string): string | undefined {
+  const sessionsRoot = getSessionsFolderPath();
+  const dirName = getSessionDirName(sessionId);
+
   let entries: fs.Dirent[] = [];
   try {
     entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
   } catch {
-    // ignore
+    return undefined;
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const candidate = path.join(sessionsRoot, entry.name, fileName);
+    const candidate = path.join(sessionsRoot, entry.name, dirName);
     if (fs.existsSync(candidate)) return candidate;
   }
-
-  // Legacy flat layout fallback.
-  const legacy = path.join(sessionsRoot, fileName);
-  if (fs.existsSync(legacy)) return legacy;
-
   return undefined;
 }
 
 /**
+ * Locate a session's messages.jsonl by id across all workspace subdirectories.
+ * Returns undefined if not found.
+ */
+export function findSessionFilePath(sessionId: string): string | undefined {
+  const folder = findSessionFolderPath(sessionId);
+  if (!folder) return undefined;
+  const messages = path.join(folder, "messages.jsonl");
+  return fs.existsSync(messages) ? messages : undefined;
+}
+
+/**
  * @deprecated Prefer `findSessionFilePath` or pass a workspaceDirectory. Kept
- * for callers that only have a sessionId; resolves via the legacy flat path.
+ * for callers that only have a sessionId; resolves via a scan of workspace dirs.
  */
 export function getSessionFilePath(sessionId: string): string {
-  return path.join(getSessionsFolderPath(), `${sessionId}.json`);
+  return (
+    findSessionFilePath(sessionId) ??
+    path.join(getSessionsFolderPath(), `${sessionId}.json`)
+  );
 }
 
 export function getSessionsListPath(): string {

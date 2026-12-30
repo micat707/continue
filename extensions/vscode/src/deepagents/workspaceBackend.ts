@@ -28,6 +28,7 @@ import * as os from "os";
 import * as path from "path";
 import { exec } from "child_process";
 import * as vscode from "vscode";
+import { BRAND_DIR_NAME } from "core/util/constants";
 import {
   CompositeBackend,
   FilesystemBackend,
@@ -2686,7 +2687,7 @@ const FOLDED_TREE_DIRS = new Set([
   ".next",
   ".kiro",
   ".micat", // legacy config/steering dir
-  ".king", // current config/steering dir (Kiro excludes .kiro the same way)
+  BRAND_DIR_NAME, // current config/steering dir (Kiro excludes .kiro the same way)
   "tmp", // scratch/offload logs: noise in the tree and constant watcher churn
 ]);
 
@@ -2974,7 +2975,11 @@ function ensureTreeWatcher(rootPath: string): void {
   );
   const invalidate = (uri: vscode.Uri) => {
     const rel = path.relative(rootPath, uri.fsPath).split(path.sep);
-    if (rel.includes("tmp") || rel.includes(".micat") || rel.includes(".king"))
+    if (
+      rel.includes("tmp") ||
+      rel.includes(".micat") ||
+      rel.includes(BRAND_DIR_NAME)
+    )
       return;
     if (cachedTree?.key.startsWith(rootPath + "|")) cachedTree = undefined;
   };

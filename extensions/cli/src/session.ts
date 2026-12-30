@@ -9,8 +9,9 @@ import type {
   SessionUsage,
   Usage,
 } from "core/index.js";
+import { BRAND_DIR_NAME } from "core/util/constants.js";
 import historyManager from "core/util/history.js";
-import { findSessionFilePath } from "core/util/paths.js";
+import { findSessionFilePath, findSessionFolderPath } from "core/util/paths.js";
 import { v4 as uuidv4 } from "uuid";
 
 import { DEFAULT_SESSION_TITLE } from "./constants/session.js";
@@ -48,7 +49,7 @@ function getSessionDir(): string {
 
   // Use CONTINUE_GLOBAL_DIR if set (for testing)
   const continueHome =
-    process.env.CONTINUE_GLOBAL_DIR || path.join(os.homedir(), ".continue");
+    process.env.CONTINUE_GLOBAL_DIR || path.join(os.homedir(), BRAND_DIR_NAME);
   const sessionDir = path.join(continueHome, "sessions");
 
   // Create directory if it doesn't exist
@@ -67,12 +68,12 @@ export function getSessionFilePath(): string {
   const sessionId = getCurrentSessionId();
   const found = findSessionFilePath(sessionId);
   if (found) return found;
-  return path.join(getSessionDir(), `${sessionId}.json`);
+  return path.join(getSessionDir(), `sess_${sessionId}`, "messages.jsonl");
 }
 
 /**
- * Find the most recently modified session file across the flat layout and all
- * per-workspace subdirectories (Kiro-style layout).
+ * Find the most recently modified `messages.jsonl` across all workspace
+ * subdirectories (Kiro-style layout).
  */
 function findMostRecentSessionFile(): string | undefined {
   const sessionDir = getSessionDir();
@@ -89,10 +90,7 @@ function findMostRecentSessionFile(): string | undefined {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         collect(full);
-      } else if (
-        entry.name.endsWith(".json") &&
-        entry.name !== "sessions.json"
-      ) {
+      } else if (entry.name === "messages.jsonl") {
         try {
           candidates.push({ file: full, mtime: fs.statSync(full).mtimeMs });
         } catch {
@@ -106,6 +104,15 @@ function findMostRecentSessionFile(): string | undefined {
   if (candidates.length === 0) return undefined;
   candidates.sort((a, b) => b.mtime - a.mtime);
   return candidates[0].file;
+}
+
+/** Parse a `messages.jsonl` file into ChatHistoryItem[]. */
+function readSessionJsonl(filePath: string): ChatHistoryItem[] {
+  return fs
+    .readFileSync(filePath, "utf8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line));
 }
 
 // Singleton for current session management
@@ -352,8 +359,11 @@ export function loadSession(): Session | null {
       return null;
     }
 
-    // Load the most recent session
-    const session: Session = JSON.parse(fs.readFileSync(recentFile, "utf8"));
+    // Derive sessionId from `.../sess_<id>/messages.jsonl` and load via the
+    // shared history manager (reads JSONL + index metadata).
+    const folder = path.basename(path.dirname(recentFile));
+    const sessionId = folder.startsWith("sess_") ? folder.slice(5) : folder;
+    const session = historyManager.load(sessionId);
     // Set this as the current session for future saves
     SessionManager.getInstance().setSession(session);
     return session;
@@ -396,9 +406,9 @@ export function clearSession(): void {
   try {
     const manager = SessionManager.getInstance();
     if (manager.hasSession()) {
-      const sessionFilePath = findSessionFilePath(manager.getSessionId());
-      if (sessionFilePath && fs.existsSync(sessionFilePath)) {
-        fs.unlinkSync(sessionFilePath);
+      const sessionFolder = findSessionFolderPath(manager.getSessionId());
+      if (sessionFolder && fs.existsSync(sessionFolder)) {
+        fs.rmSync(sessionFolder, { recursive: true, force: true });
       }
       manager.clear();
     }
@@ -424,14 +434,17 @@ export function hasSession(): boolean {
  */
 function getSessionMetadataWithPreview(
   filePath: string,
+  fallback?: ExtendedSessionMetadata,
 ): ExtendedSessionMetadata | null {
   try {
-    const sessionData: Session = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const folder = path.basename(path.dirname(filePath));
+    const sessionId = folder.startsWith("sess_") ? folder.slice(5) : folder;
+    const history = readSessionJsonl(filePath);
     const stats = fs.statSync(filePath);
 
     // Find the first user message for preview
     let firstUserMessage: string | undefined;
-    for (const item of sessionData.history || []) {
+    for (const item of history || []) {
       if (item.message.role === "user") {
         const content = item.message.content;
         // Handle both string and array content types
@@ -452,10 +465,10 @@ function getSessionMetadataWithPreview(
     }
 
     return {
-      sessionId: sessionData.sessionId,
-      title: sessionData.title || DEFAULT_SESSION_TITLE,
-      dateCreated: stats.birthtime.toISOString(),
-      workspaceDirectory: sessionData.workspaceDirectory || "",
+      sessionId,
+      title: fallback?.title || DEFAULT_SESSION_TITLE,
+      dateCreated: fallback?.dateCreated || stats.birthtime.toISOString(),
+      workspaceDirectory: fallback?.workspaceDirectory || "",
       firstUserMessage,
     };
   } catch (error) {
@@ -488,7 +501,10 @@ export async function listSessions(
       const sessionFilePath = findSessionFilePath(sessionMeta.sessionId);
 
       if (sessionFilePath && fs.existsSync(sessionFilePath)) {
-        const metadata = getSessionMetadataWithPreview(sessionFilePath);
+        const metadata = getSessionMetadataWithPreview(
+          sessionFilePath,
+          sessionMeta,
+        );
         if (metadata) {
           localSessionsWithPreview.push({
             ...metadata,

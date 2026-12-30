@@ -7,7 +7,9 @@ import { ListHistoryOptions } from "../protocol/core.js";
 import { NEW_SESSION_TITLE } from "./constants.js";
 import {
   findSessionFilePath,
+  findSessionFolderPath,
   getSessionFilePath,
+  getSessionMessagesPath,
   getSessionsFolderPath,
   getSessionsListPath,
   getWorkspaceSessionsFolderPath,
@@ -140,15 +142,14 @@ export class HistoryManager {
   delete(sessionId: string) {
     this.migrateLegacyLayout();
 
-    // Locate the session file in its workspace subdirectory (or legacy flat).
-    const sessionFile = findSessionFilePath(sessionId);
-    if (!sessionFile || !fs.existsSync(sessionFile)) {
-      // Keep the legacy message shape (with the flat path) for compatibility.
+    // Remove the whole `sess_<sessionId>` folder (messages.jsonl + snapshots).
+    const sessionFolder = findSessionFolderPath(sessionId);
+    if (!sessionFolder) {
       throw new Error(
         `Session file ${getSessionFilePath(sessionId)} does not exist`,
       );
     }
-    fs.unlinkSync(sessionFile);
+    fs.rmSync(sessionFolder, { recursive: true, force: true });
 
     // Remove from both the global master index and the per-workspace index.
     for (const listFile of this._allIndexPaths()) {
@@ -185,13 +186,29 @@ export class HistoryManager {
   load(sessionId: string): Session {
     try {
       this.migrateLegacyLayout();
-      const sessionFile = findSessionFilePath(sessionId);
-      if (!sessionFile || !fs.existsSync(sessionFile)) {
+      const messagesPath = findSessionFilePath(sessionId);
+      if (!messagesPath || !fs.existsSync(messagesPath)) {
         throw new Error(`Session file for ${sessionId} does not exist`);
       }
-      const session: Session = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
-      session.sessionId = sessionId;
-      return session;
+      // One ChatHistoryItem per line (Kiro-style messages.jsonl).
+      const history = fs
+        .readFileSync(messagesPath, "utf8")
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line));
+      // Session-level metadata lives in the per-workspace sessions.json index.
+      const meta = this._findMetadata(sessionId);
+      return {
+        sessionId,
+        title: meta?.title ?? NEW_SESSION_TITLE,
+        workspaceDirectory: meta?.workspaceDirectory ?? "",
+        history,
+        ...(meta?.mode ? { mode: meta.mode } : {}),
+        ...(meta?.chatModelTitle !== undefined
+          ? { chatModelTitle: meta.chatModelTitle }
+          : {}),
+        ...(meta?.usage !== undefined ? { usage: meta.usage } : {}),
+      };
     } catch (e) {
       console.log(`Error loading session: ${e}`);
       return {
@@ -203,34 +220,32 @@ export class HistoryManager {
     }
   }
 
+  /** Look up a session's metadata across all index files. */
+  private _findMetadata(sessionId: string): BaseSessionMetadata | undefined {
+    for (const listFile of this._allIndexPaths()) {
+      if (!fs.existsSync(listFile)) continue;
+      const list = safeParseArray<BaseSessionMetadata>(
+        fs.readFileSync(listFile, "utf-8"),
+      );
+      const found = list?.find((s) => s?.sessionId === sessionId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   save(session: Session) {
     this.migrateLegacyLayout();
 
-    // Save into the per-workspace directory (Kiro-style layout).
-    // Explicitly rewriting here to influence the written key order in the file!
-    const orderedSession: Session = {
-      sessionId: session.sessionId,
-      title: session.title,
-      workspaceDirectory: session.workspaceDirectory,
-      history: session.history,
-    };
-    if (session.mode) {
-      orderedSession.mode = session.mode;
-    }
-    if (session.chatModelTitle !== undefined) {
-      orderedSession.chatModelTitle = session.chatModelTitle;
-    }
-    if (session.usage !== undefined) {
-      orderedSession.usage = session.usage;
-    }
-
-    const workspaceDir = getWorkspaceSessionsFolderPath(
+    // Kiro-style layout: `<workspaceHash>/sess_<sessionId>/messages.jsonl`,
+    // one ChatHistoryItem per line; snapshots live in the sibling `snapshots/`.
+    const messagesPath = getSessionMessagesPath(
+      session.sessionId,
       session.workspaceDirectory ?? "",
     );
-    fs.writeFileSync(
-      path.join(workspaceDir, `${session.sessionId}.json`),
-      JSON.stringify(orderedSession, undefined, 2),
-    );
+    const jsonl = session.history
+      .map((item) => JSON.stringify(item))
+      .join("\n");
+    fs.writeFileSync(messagesPath, jsonl ? jsonl + "\n" : "", "utf8");
 
     const messageCount = session.history.filter(
       (item) => item.message.role === "assistant",
@@ -257,12 +272,20 @@ export class HistoryManager {
           }
         }
 
+        const extra = {
+          ...(session.mode ? { mode: session.mode } : {}),
+          ...(session.chatModelTitle !== undefined
+            ? { chatModelTitle: session.chatModelTitle }
+            : {}),
+          ...(session.usage !== undefined ? { usage: session.usage } : {}),
+        };
         let found = false;
         for (const meta of sessionsList) {
           if (meta.sessionId === session.sessionId) {
             meta.title = session.title;
             meta.workspaceDirectory = session.workspaceDirectory;
             meta.messageCount = messageCount;
+            Object.assign(meta, extra);
             found = true;
             break;
           }
@@ -274,6 +297,7 @@ export class HistoryManager {
             dateCreated: String(Date.now()),
             workspaceDirectory: session.workspaceDirectory,
             messageCount,
+            ...extra,
           });
         }
 

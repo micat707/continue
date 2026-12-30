@@ -10,6 +10,7 @@ import {
   contextItemContentToText,
   renderChatMessage,
 } from "../../util/messageContent";
+import { BRAND_DIR_NAME } from "../../util/constants";
 import { getCleanUriPath } from "../../util/uri";
 import { extractContentFromCodeBlock } from "../utils/extractContentFromCodeBlocks";
 import { extractPathsFromCodeBlocks } from "../utils/extractPathsFromCodeBlocks";
@@ -142,7 +143,7 @@ const isRootLevelRule = (rule: RuleWithSource): boolean => {
   return (
     !rule.sourceFile ||
     rule.sourceFile.includes(".continue/") ||
-    rule.sourceFile.includes(".king/") ||
+    rule.sourceFile.includes(`${BRAND_DIR_NAME}/`) ||
     rule.sourceFile.includes(".micat/")
   );
 };

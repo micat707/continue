@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
 import { Button } from "../../components/ui";
 import { PageHeader } from "../../components/PageHeader";
-import { BRAND_WORKSPACE_DIR } from "../../util/brand";
+import { BRAND_DIR_NAME } from "core/util/constants";
 
 type FeatureKey = "steering" | "specs" | "hooks" | "power";
 
@@ -37,7 +37,7 @@ type Scope = "workspace" | "global";
 
 /**
  * Shared CRUD UI for the MicatCode "Workspace" features (Steering/Specs/Hooks/Power).
- * Each feature is a folder of Markdown files under `<workspace>/.micat/<feature>/`.
+ * Each feature is a folder of Markdown files under `<workspace>/.king/<feature>/`.
  * This mirrors how Kiro keeps `.kiro/steering`, `.kiro/specs`, etc. on disk.
  * All IO goes through the existing ideMessenger.ide file protocol
  * (getWorkspaceDirs / createDirectory / listDir / readFile / writeFile / removeFile).
@@ -107,8 +107,7 @@ export default function WorkspaceFilesPage({
             setError("No workspace folder is open.");
             return;
           }
-          const workspaceDirName =
-            featureKey === "steering" ? ".king" : BRAND_WORKSPACE_DIR;
+          const workspaceDirName = BRAND_DIR_NAME;
           dir = `${dirs[0]}/${workspaceDirName}/${featureKey}`;
         }
         setDirUri(dir);

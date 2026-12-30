@@ -14,6 +14,7 @@ import * as fsSync from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
+import { BRAND_DIR_NAME } from "core/util/constants";
 import { DEFAULT_PERMISSION_CONFIG, PermissionConfig } from "./permissions";
 
 function clone(cfg: PermissionConfig): PermissionConfig {
@@ -25,7 +26,7 @@ function clone(cfg: PermissionConfig): PermissionConfig {
 export function globalConfigPath(): string {
   const appData =
     process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-  return path.join(appData, "Code", "User", ".king", "settings.json");
+  return path.join(appData, "Code", "User", BRAND_DIR_NAME, "settings.json");
 }
 
 /** <first workspace folder>/.king/settings.json. Returns undefined when no
@@ -33,7 +34,7 @@ export function globalConfigPath(): string {
 export function workspaceConfigPath(): string | undefined {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) return undefined;
-  return path.join(folder.uri.fsPath, ".king", "settings.json");
+  return path.join(folder.uri.fsPath, BRAND_DIR_NAME, "settings.json");
 }
 
 async function readConfigFile(file: string): Promise<PermissionConfig | null> {

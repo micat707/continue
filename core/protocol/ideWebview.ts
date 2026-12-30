@@ -70,6 +70,7 @@ export type ToIdeFromWebviewProtocol = ToIdeFromWebviewOrCoreProtocol & {
       filepath: string;
       originalContent: string;
       newContent: string;
+      sessionId?: string;
     },
     void,
   ];

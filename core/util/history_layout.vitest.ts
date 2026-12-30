@@ -37,8 +37,9 @@ describe("workspace-scoped session layout", () => {
       ],
     });
 
-    const wsDir = paths.getWorkspaceSessionsFolderPath("file:///d:/projA");
-    expect(fs.existsSync(path.join(wsDir, "sess-1.json"))).toBe(true);
+    expect(
+      fs.existsSync(paths.getSessionMessagesPath("sess-1", "file:///d:/projA")),
+    ).toBe(true);
 
     const loaded = historyManager.load("sess-1");
     expect(loaded.title).toBe("T1");
@@ -66,49 +67,45 @@ describe("workspace-scoped session layout", () => {
     expect(listA.map((s: any) => s.sessionId)).not.toContain("sess-B");
   });
 
-  it("migrates legacy flat sessions into workspace subdirectories", async () => {
-    // Use an isolated dir so the marker from earlier save tests is absent.
-    const migrateDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "continue-migrate-"),
+  it("stores messages.jsonl + snapshots under sess_<id> and deletes them together", async () => {
+    const isoDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "continue-newlayout-"),
     );
-    process.env.CONTINUE_GLOBAL_DIR = migrateDir;
+    process.env.CONTINUE_GLOBAL_DIR = isoDir;
     vi.resetModules();
-    const migPaths = await import("./paths.js");
-    const migHm = (await import("./history.js")).default;
+    const newPaths = await import("./paths.js");
+    const newHm = (await import("./history.js")).default;
 
-    const root = path.join(migrateDir, "sessions");
-    fs.mkdirSync(root, { recursive: true });
-    const legacyMeta = [
-      {
-        sessionId: "legacy-1",
-        title: "Legacy",
-        dateCreated: "1",
-        workspaceDirectory: "file:///d:/projLegacy",
-      },
-    ];
-    fs.writeFileSync(
-      migPaths.getSessionsListPath(),
-      JSON.stringify(legacyMeta),
-    );
-    fs.writeFileSync(
-      path.join(root, "legacy-1.json"),
-      JSON.stringify({ ...legacyMeta[0], history: [] }),
-    );
-
-    migHm.list({}); // triggers migration
-    const wsDir = migPaths.getWorkspaceSessionsFolderPath(
-      "file:///d:/projLegacy",
-    );
-    expect(fs.existsSync(path.join(wsDir, "legacy-1.json"))).toBe(true);
-    expect(migHm.load("legacy-1").title).toBe("Legacy");
-    // After migration, listing by workspace must find the session in its index.
-    const migratedList = migHm.list({
-      workspaceDirectory: "file:///d:/projLegacy",
+    newHm.save({
+      sessionId: "s1",
+      title: "New",
+      workspaceDirectory: "file:///d:/projNew",
+      history: [{ message: { role: "user", content: "hi" }, contextItems: [] }],
     });
-    expect(migratedList.map((s: any) => s.sessionId)).toContain("legacy-1");
+    const sessionFolder = newPaths.getSessionFolderPath(
+      "s1",
+      "file:///d:/projNew",
+    );
+    expect(path.basename(sessionFolder)).toBe("sess_s1");
+    expect(fs.existsSync(path.join(sessionFolder, "messages.jsonl"))).toBe(
+      true,
+    );
+    // snapshots dir can be created on demand alongside messages.jsonl
+    const snaps = newPaths.getSessionSnapshotsFolderPath(
+      "s1",
+      "file:///d:/projNew",
+    );
+    fs.writeFileSync(path.join(snaps, "dummy-hash"), "content");
+    expect(newHm.load("s1").title).toBe("New");
+    expect(newHm.load("s1").history.length).toBe(1);
 
-    // restore env for any later tests
+    newHm.delete("s1");
+    expect(fs.existsSync(sessionFolder)).toBe(false);
+    expect(newHm.list({ workspaceDirectory: "file:///d:/projNew" })).toEqual(
+      [],
+    );
+
     process.env.CONTINUE_GLOBAL_DIR = tmp;
-    fs.rmSync(migrateDir, { recursive: true, force: true });
+    fs.rmSync(isoDir, { recursive: true, force: true });
   });
 });

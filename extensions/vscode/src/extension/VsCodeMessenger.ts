@@ -1,3 +1,5 @@
+import * as path from "path";
+
 import { ConfigHandler } from "core/config/ConfigHandler";
 import { DataLogger } from "core/data/log";
 import { EDIT_MODE_STREAM_ID } from "core/edit/constants";
@@ -27,7 +29,7 @@ import { showTutorial } from "../util/tutorial";
 import { getExtensionUri } from "../util/vscode";
 import { VsCodeIde } from "../VsCodeIde";
 import { VsCodeWebviewProtocol } from "../webviewProtocol";
-import { EXTENSION_NAME } from "core/util/constants";
+import { EXTENSION_NAME, BRAND_DIR_NAME } from "core/util/constants";
 import { resolveHitlDecision, setHitlProtocol } from "../deepagents/hitlBridge";
 import {
   resolveUserInput,
@@ -41,12 +43,14 @@ import { bootPerf } from "../util/bootPerf";
 
 import type { VsCodeExtension } from "./VsCodeExtension";
 
-// Diff snapshots are written lazily (only when a diff is opened) to avoid
-// pulling crypto/fs into the startup graph.
-type DiffSnapshotModule = typeof import("../deepagents/diffSnapshotStore");
-let diffSnapshotPromise: Promise<DiffSnapshotModule> | undefined;
-function getDiffSnapshots(): Promise<DiffSnapshotModule> {
-  return (diffSnapshotPromise ??= import("../deepagents/diffSnapshotStore"));
+// Changed-file snapshots are written lazily (only when a diff is opened) to
+// avoid pulling crypto/fs into the startup graph.
+type ChangedFilesStoreModule = typeof import("../deepagents/changedFilesStore");
+let changedFilesStorePromise: Promise<ChangedFilesStoreModule> | undefined;
+function getChangedFilesStore(): Promise<ChangedFilesStoreModule> {
+  return (changedFilesStorePromise ??= import(
+    "../deepagents/changedFilesStore"
+  ));
 }
 
 // DeepAgent's heavy modules are loaded on first use, not during activation.
@@ -343,6 +347,7 @@ export class VsCodeMessenger {
      */
     this.onWebview("showEditDiff", async ({ data }) => {
       const { title, filepath, originalContent, newContent } = data;
+      const sessionId = (data as any)?.sessionId as string | undefined;
       const scheme = EXTENSION_NAME;
       const virtualUri = (side: string, content: string) =>
         vscode.Uri.parse(
@@ -350,7 +355,6 @@ export class VsCodeMessenger {
         );
 
       let beforeContent = originalContent;
-      let rightUri: vscode.Uri | undefined;
       try {
         const real = await resolveAgentRealPath(filepath);
         if (real) {
@@ -366,33 +370,29 @@ export class VsCodeMessenger {
               norm(originalContent) +
               text.slice(at + newContent.length);
           }
-          rightUri = doc.uri;
         }
       } catch {
         // File may have been deleted — fall back to the fragment pair.
       }
 
-      // Kiro-aligned persistence: write BOTH sides to disk and open the diff
-      // with real `file:` URIs. VS Code serializes this DiffEditorInput, so the
-      // tab and its content survive a workspace reload / app restart.
+      // Kiro-aligned: both sides are content-addressed snapshots under
+      // `sess_<id>/snapshots/<sha256>`, opened via real `file:` URIs so the diff
+      // tab survives a workspace reload / app restart. No separate diffSnapshots
+      // directory — the changed-files snapshots are reused directly.
       let beforeUri = virtualUri("before", beforeContent);
-      let afterUri = rightUri ?? virtualUri("after", newContent);
+      let afterUri = virtualUri("after", newContent);
       try {
-        const { writeDiffSnapshot } = await getDiffSnapshots();
-        const beforePath = await writeDiffSnapshot(
-          filepath,
-          "before",
-          beforeContent,
+        const store = await getChangedFilesStore();
+        const beforeHash = await store.writeSnapshot(sessionId, beforeContent);
+        const afterHash = await store.writeSnapshot(sessionId, newContent);
+        beforeUri = vscode.Uri.file(
+          store.snapshotPathForHash(sessionId, beforeHash),
         );
-        const afterPath = await writeDiffSnapshot(
-          filepath,
-          "after",
-          newContent,
+        afterUri = vscode.Uri.file(
+          store.snapshotPathForHash(sessionId, afterHash),
         );
-        beforeUri = vscode.Uri.file(beforePath);
-        afterUri = vscode.Uri.file(afterPath);
       } catch {
-        // Snapshot store unavailable (not initialized) — keep virtual fallback.
+        // Snapshot store unavailable — keep virtual fallback.
       }
 
       await vscode.commands.executeCommand(
@@ -785,7 +785,7 @@ export class VsCodeMessenger {
           : (process.env.SHELL?.split("/").pop() ?? "bash");
       const homeDirUri = vscode.Uri.file(os.homedir()).toString();
       const globalSteeringDirUri = vscode.Uri.file(
-        os.homedir() + "/.king/steering",
+        path.join(os.homedir(), BRAND_DIR_NAME, "steering"),
       ).toString();
       const dirs = await ide.getWorkspaceDirs();
       const workspaceRoot =
