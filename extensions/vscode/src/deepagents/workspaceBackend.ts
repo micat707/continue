@@ -3029,6 +3029,15 @@ function sessionFileTree(rootPath: string): string {
   return tree;
 }
 
+/**
+ * Current (cache-refreshing) tree snapshot for the sub-agent fileTree channel:
+ * the same Kiro-style serialized tree the main agent gets in its
+ * <session_start_snapshot>, handed to sub-agents via fileTreeProvider.
+ */
+export function getSessionFileTree(rootPath: string): string {
+  return sessionFileTree(rootPath);
+}
+
 /** Shared with the GUI's async micatGetFileTree request path. */
 export function getCachedSessionFileTree(rootPath: string): string | undefined {
   const forceExpand = openFileAncestorDirs(rootPath);

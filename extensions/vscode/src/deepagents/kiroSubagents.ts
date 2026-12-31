@@ -2,6 +2,11 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { BRAND_DIR_NAME } from "core/util/constants";
 import { getWorkspaceLayout } from "./workspaceBackend";
+import {
+  WF_DESIGN_PRESET_PROMPT,
+  WF_REQUIREMENTS_PRESET_PROMPT,
+  WF_TASKS_PRESET_PROMPT,
+} from "./kiroWorkflowPresets";
 
 /** Minimal local shape matching deepagents' `SubAgent` (avoids a type-only dep). */
 interface KiroSubAgent {
@@ -10,6 +15,8 @@ interface KiroSubAgent {
   systemPrompt: string;
   mode: "isolated" | "fork";
   specOnly?: boolean;
+  /** Kiro-aligned per-invocation prompt variants (one workflow phase per call). */
+  presets?: Record<string, { systemPrompt: string }>;
 }
 
 /** Local mirror of deepagents' `ContextFileResolver` signature. */
@@ -83,13 +90,21 @@ export const KIRO_SUBAGENTS: KiroSubAgent[] = [
     // Kiro's spec-workflow sub-agent (extension.js: `Feature Requirements-First
     // Workflow`, Subagent ID feature-requirements-first-workflow). The workflow
     // runs Requirements → Design → Tasks; the caller selects the phase via
-    // `preset` ("requirements" | "design" | "tasks"). Registered here so the
-    // model can dispatch it and the GUI's SubagentCard can show its nested tools.
+    // `preset` ("requirements" | "design" | "tasks") — Kiro-aligned presets
+    // replace the system prompt per invocation (runtime-enforced phase
+    // scoping); without a preset the full prompt below keeps the
+    // phase-inference fallback. Registered here so the model can dispatch it
+    // and the GUI's SubagentCard can show its nested tools.
     name: "feature-requirements-first-workflow",
     description:
-      "Feature Requirements-First Workflow: Requirements → Design → Tasks. Best for traditional approach where business needs drive technical design for new features. Use when you have clear business requirements but need technical design. The subagent creates the spec documents (requirements.md, design.md, tasks.md) itself using artifacts.",
+      "Feature Requirements-First Workflow: Requirements → Design → Tasks. Best for traditional approach where business needs drive technical design for new features. Use when you have clear business requirements but need technical design. The subagent creates the spec documents (requirements.md, design.md, tasks.md) itself using artifacts. Presets: 'requirements' | 'design' | 'tasks' — pass one to restrict the invocation to that single phase.",
     systemPrompt: `You are the Feature Requirements-First Workflow sub-agent. You produce a feature spec in three ordered phases: Requirements → Design → Tasks. The caller selects the phase via the \`preset\` argument ('requirements' | 'design' | 'tasks'), but NOTE: the runtime may not forward \`preset\` to you — ALWAYS infer the intended phase from your task prompt as the authoritative signal. If the prompt mentions 'Start with Design' / 'design document' / 'architecture', run the DESIGN phase; if it mentions 'Start with Requirements' / 'requirements document' / 'EARS', run the REQUIREMENTS phase; if it mentions 'tasks' / 'task breakdown', run the TASKS phase. If no phase is stated, run the next phase whose document does not yet exist under ${BRAND_DIR_NAME}/specs/<feature-name>/. Produce the chosen phase's document (and only that phase) unless the prompt asks for several.\n\nRULES:\n1. NEVER write code or run builds — your job is spec documentation only.\n2. Use read-only tools (list_directory, file_search, grep_search, read_file) to investigate the workspace and any contextFiles the caller supplied before writing a document.\n3. Write each document to disk FIRST with the file-write tool at \`${BRAND_DIR_NAME}/specs/<feature-name>/requirements.md\` (or \`design.md\` / \`tasks.md\`), THEN call create_artifact with kind=markdown and \`sourcePath\` pointing at that file (do NOT pass the whole text as \`content\` — long specs exceed the tool-call token budget and get truncated, leaving no artifact). Re-use existing documents as input for later phases.\n4. Requirements phase: EARS-style requirements with acceptance criteria. Design phase: architecture, components, interfaces, and rationale grounded in the requirements. Tasks phase: a numbered, dependency-ordered task list with checkbox items referencing requirement IDs.\n5. Do NOT reveal internal subagent details. Return a concise report of which document you produced and its path, plus any open questions for the user.`,
     mode: "isolated",
+    presets: {
+      requirements: { systemPrompt: WF_REQUIREMENTS_PRESET_PROMPT },
+      design: { systemPrompt: WF_DESIGN_PRESET_PROMPT },
+      tasks: { systemPrompt: WF_TASKS_PRESET_PROMPT },
+    },
   },
 ];
 

@@ -203,12 +203,16 @@ export function createStartSpecWorkflowTool(
   controller: SpecWorkflowController,
 ) {
   return tool(
-    async (input: { reason: string }) => {
+    async () => {
       controller.activate();
+      // The Reason is already shown on the GUI card from the tool args —
+      // echoing it here duplicated the model's own preceding sentence.
       return (
-        "Spec workflow activated. " +
-        (input.reason ? `Reason: ${input.reason}. ` : "") +
-        "Ask any clarifying questions now, then write requirements.md, design.md and tasks.md, and wait for the user to confirm before implementation."
+        "Spec workflow activated. Ask any clarifying questions now, then " +
+        "dispatch the feature-requirements-first-workflow subagent with the " +
+        "appropriate presets ('requirements' | 'design' | 'tasks', one phase " +
+        "per call) to produce requirements.md, design.md and tasks.md, and " +
+        "wait for the user to confirm before implementation."
       );
     },
     {
@@ -217,7 +221,7 @@ export function createStartSpecWorkflowTool(
         "Enter the specification workflow for a complex development request. " +
         "Call this ONLY when the task is substantial and would benefit from written requirements, design and a task breakdown, or when the steps are ambiguous and need user confirmation. " +
         "Do NOT call it for simple questions, small edits, or straightforward code changes — handle those directly with the normal tools. " +
-        "After calling, ask clarifying questions, then produce requirements.md, design.md and tasks.md, and wait for the user to confirm before implementing.",
+        "After calling, ask clarifying questions, then dispatch the feature-requirements-first-workflow subagent phase-by-phase (presets 'requirements' | 'design' | 'tasks') to produce requirements.md, design.md and tasks.md, and wait for the user to confirm before implementing.",
       schema: z.object({
         reason: z
           .string()

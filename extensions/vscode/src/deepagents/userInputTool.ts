@@ -76,6 +76,11 @@ export const USER_INPUT_DESCRIPTION = [
   "- Options can have nested 'subOptions' that appear as toggles when the parent option is selected",
   "- Use subOptions to collect additional preferences when a specific option is chosen",
   '- The response will include selected sub-options in brackets, e.g., "Option [SubOption1, SubOption2]"',
+  "    ",
+  "    * Size Limits (IMPORTANT):*",
+  "- Keep the WHOLE call compact: question text short (**bold**), option titles a few words, option descriptions one short sentence",
+  "- Very long tool-call arguments can be truncated by the provider mid-JSON, which aborts the entire turn",
+  "- For many questions (e.g. spec clarification intake), do NOT stack 8+ verbose questions into one call — split into 2-3 smaller user_input calls, or cap the `questions` array at 5 items with terse options",
 ].join("\n");
 
 /** One question inside a multi-question card (Kiro-style batched intake). */

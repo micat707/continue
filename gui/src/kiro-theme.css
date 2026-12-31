@@ -2159,7 +2159,8 @@
   align-self: center;
 }
 .agent-icon-accepted {
-  color: var(--vscode-agentAcceptedIcon-foreground, #80ffb5);
+  /* Kiro 实测（CDP）：完成态图标色带 0.75 alpha（rgba(128,255,181,0.75)）。 */
+  color: var(--vscode-agentAcceptedIcon-foreground, rgba(128, 255, 181, 0.75));
 }
 .agent-icon-pending {
   color: var(--vscode-agentPendingIcon-foreground, #ffcf99);
@@ -2554,13 +2555,80 @@
   flex-direction: column;
   gap: var(--spacing-sm, 6px);
   font-family: unset;
-  font-size: var(--vscode-font-size, 13px);
+  /* Kiro 实测（CDP，_kiro_subagent_dom.json）：details 整体 12px / 18px */
+  font-size: 12px;
+  line-height: 18px;
 }
 /* Kiro `.tool-call-group-content`: stacked child cards inside a tool group. */
 .tool-call-group-content {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs, 4px);
+}
+
+/* ---- Kiro 子代理卡（Sub-agent）内部量测对齐 -------------------------------
+   CDP 实测（_kiro_subagent_dom.json）：details 内 toggle 11px/16.5px、pad 0；
+   chevron 16px/16px；collapsible-content pad 4px 8px 0px、gap normal；
+   tool-call-group-content pad 0；容器 flex column（margin 0）。
+   全部用 .subtask-entries 作用域，避免影响其它已对齐的 collapsible 卡片。 */
+.subtask-entries .collapsible-container {
+  display: flex;
+  flex-direction: column;
+  margin-block: 0;
+}
+.subtask-entries .collapsible-toggle {
+  padding: 0;
+  font-size: 11px;
+  line-height: 16.5px;
+}
+.subtask-entries .collapsible-label {
+  font-size: 11px;
+  line-height: 16.5px;
+}
+.subtask-entries .collapsible-chevron {
+  font-size: 16px;
+  line-height: 16px;
+}
+.subtask-entries .collapsible-content {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 0;
+  gap: normal;
+}
+.subtask-entries .tool-call-group-content {
+  padding: 0;
+}
+/* Kiro 每个 tool call 条目外层是 .tool-call-view：flex column gap 8px。 */
+.subtask-entries .tool-call-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Kiro 子代理 final 报告：details 末尾的 .agent-message（flex column gap 8px）。 */
+.subtask-entries .agent-message {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Kiro 子代理卡内所有图标（含 summary 的 eye 与分组 chevron）统一 16px/16px。
+   用 :has 限定在含 .subtask-entries 的卡，不影响其它卡片的 15px 图标。 */
+.agent-outcome:has(.subtask-entries) .kiro-icon {
+  font-size: 16px;
+  line-height: 16px;
+}
+/* Kiro 实测：顶层 Sub-agent 卡整体 13px/19.5px（卡片内 12px 的部分由
+   .subtask-entries 自己声明）；summary 圆角 6px（卡片 overflow:hidden 下不可见，
+   但与 Kiro computed 一致）。details 内嵌套的工具卡 12px/18px。 */
+.kiro-chat-scroll .agent-outcome:has(.subtask-entries) {
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.agent-outcome:has(.subtask-entries) .agent-outcome-summary {
+  border-radius: 6px;
+}
+.subtask-entries .agent-outcome {
+  font-size: 12px;
+  line-height: 18px;
 }
 .kiro-running-hint {
   margin-top: 4px;

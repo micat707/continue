@@ -1,5 +1,6 @@
 import { ToolCallState } from "core";
 import { useEffect, useRef, useState } from "react";
+import StyledMarkdownPreview from "../../../components/StyledMarkdownPreview";
 import { GenericToolCallCard } from "./GenericToolCallCard";
 import { GroupedToolCallHeader } from "./GroupedToolCallHeader";
 import { UserInputCard } from "./UserInputCard";
@@ -118,7 +119,7 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
               }`}
             />
           </span>
-          <span className="tool-call-title">{name}</span>
+          <span className="tool-call-title">Sub-agent: {name}</span>
         </div>
         {content && (
           <div className="agent-outcome-details">
@@ -148,8 +149,8 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
             }`}
           />
         </span>
-        {/* Kiro `Z0e`: summary = [eye icon] + plain title. */}
-        <span className="tool-call-title">{name}</span>
+        {/* Kiro 实测（CDP）：summary title = "Sub-agent: <name>"。 */}
+        <span className="tool-call-title">Sub-agent: {name}</span>
       </div>
 
       {children.length > 0 && (
@@ -179,65 +180,71 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
                 data-open={groupOpen ? "true" : "false"}
                 aria-hidden={!groupOpen}
               >
-                <div className="collapsible-content tool-call-group-content">
-                  {children.map((child, i) => {
-                    const uid = `${toolCallState.toolCallId}-child-${i}`;
-                    const state = childToState(child, uid);
-                    if (child.name === "user_input") {
-                      // Sub-agent `user_input` executes inside the child graph
-                      // and posts `userInputRequested` to the GUI. Only
-                      // UserInputCard listens for that event and renders the
-                      // interactive question; a generic card would strand the
-                      // question and leave the sub-agent waiting forever.
+                {/* Kiro 实测（CDP）：`.collapsible-content` 与
+                    `.tool-call-group-content` 分属两层（见 SubtaskToolCall）。 */}
+                <div className="collapsible-content">
+                  <div className="tool-call-group-content">
+                    {children.map((child, i) => {
+                      const uid = `${toolCallState.toolCallId}-child-${i}`;
+                      const state = childToState(child, uid);
+                      if (child.name === "user_input") {
+                        // Sub-agent `user_input` executes inside the child graph
+                        // and posts `userInputRequested` to the GUI. Only
+                        // UserInputCard listens for that event and renders the
+                        // interactive question; a generic card would strand the
+                        // question and leave the sub-agent waiting forever.
+                        return (
+                          <div className="tool-call-view" key={uid}>
+                            <UserInputCard toolCallState={state} />
+                          </div>
+                        );
+                      }
+                      if (child.name.startsWith("sub-agent:")) {
+                        // Nested delegation: synthesize an envelope state so
+                        // SubagentCard can recurse (Kiro supports infinite depth).
+                        const nested: ToolCallState = {
+                          ...state,
+                          toolCall: {
+                            ...state.toolCall,
+                            function: {
+                              name: "invoke_sub_agent",
+                              arguments: "{}",
+                            },
+                          },
+                          output: [
+                            {
+                              name: "invoke_sub_agent",
+                              description: "Tool result",
+                              content: JSON.stringify({
+                                __subagent: true,
+                                name: child.name.replace("sub-agent: ", ""),
+                                final: child.output,
+                                children: child.children ?? [],
+                              }),
+                            },
+                          ],
+                        } as ToolCallState;
+                        return (
+                          <div className="tool-call-view" key={uid}>
+                            <SubagentCard toolCallState={nested} />
+                          </div>
+                        );
+                      }
                       return (
-                        <div className="py-1" key={uid}>
-                          <UserInputCard toolCallState={state} />
+                        <div className="tool-call-view" key={uid}>
+                          <GenericToolCallCard toolCallState={state} />
                         </div>
                       );
-                    }
-                    if (child.name.startsWith("sub-agent:")) {
-                      // Nested delegation: synthesize an envelope state so
-                      // SubagentCard can recurse (Kiro supports infinite depth).
-                      const nested: ToolCallState = {
-                        ...state,
-                        toolCall: {
-                          ...state.toolCall,
-                          function: {
-                            name: "invoke_sub_agent",
-                            arguments: "{}",
-                          },
-                        },
-                        output: [
-                          {
-                            name: "invoke_sub_agent",
-                            description: "Tool result",
-                            content: JSON.stringify({
-                              __subagent: true,
-                              name: child.name.replace("sub-agent: ", ""),
-                              final: child.output,
-                              children: child.children ?? [],
-                            }),
-                          },
-                        ],
-                      } as ToolCallState;
-                      return (
-                        <div className="py-1" key={uid}>
-                          <SubagentCard toolCallState={nested} />
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className="py-1" key={uid}>
-                        <GenericToolCallCard toolCallState={state} />
-                      </div>
-                    );
-                  })}
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
             {envelope.final && (
-              <div className="whitespace-pre-wrap break-words">
-                {envelope.final}
+              /* Kiro 实测（CDP）：final 报告为 details 末尾的 `.agent-message`
+                 markdown 块。 */
+              <div className="agent-message">
+                <StyledMarkdownPreview source={envelope.final} />
               </div>
             )}
           </div>

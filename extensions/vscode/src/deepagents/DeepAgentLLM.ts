@@ -32,6 +32,7 @@ import {
   approvePath,
   buildWorkspaceContext,
   createWorkspaceBackend,
+  getSessionFileTree,
   describeRoots,
   inWorkspaceFolders,
   approveReadPath,
@@ -61,7 +62,9 @@ import { pushArtifactToGui } from "./artifactBridge";
 import { createArtifact } from "./artifactStore";
 import { createSpecTaskResolver, setSpecPathResolver } from "./specTools";
 import * as path from "path";
+import * as os from "os";
 import * as fs from "fs";
+import { BRAND_DIR_NAME } from "core/util/constants";
 import {
   SessionChangedFile as PersistedChangedFile,
   type ChangedFileTurn,
@@ -456,6 +459,47 @@ type SessionRuntime = {
   ): AsyncGenerator<ChatMessage>;
 };
 
+/**
+ * Kiro alignment (fTt: `steering: f.steering`): the parent session's steering
+ * documents are inherited by every sub-agent. Sources mirror the GUI Workspace
+ * steering page: `~/.king/steering/*.md` (global) plus
+ * `<workspace>/.king/steering/*.md` per root. Missing dirs are simply skipped.
+ */
+function createSteeringProvider(rootOverride: string | undefined) {
+  return async (): Promise<{ name: string; content: string }[]> => {
+    const dirs: string[] = [
+      path.join(os.homedir(), BRAND_DIR_NAME, "steering"),
+    ];
+    for (const mount of getWorkspaceLayout(rootOverride).mounts) {
+      dirs.push(path.join(mount.realPath, BRAND_DIR_NAME, "steering"));
+    }
+    const docs: { name: string; content: string }[] = [];
+    for (const dir of dirs) {
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        continue; // dir missing — no steering from this source
+      }
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".md")) {
+          continue;
+        }
+        try {
+          const content = await fs.promises.readFile(
+            path.join(dir, entry.name),
+            "utf8",
+          );
+          docs.push({ name: entry.name.replace(/\.md$/i, ""), content });
+        } catch {
+          /* unreadable doc skipped */
+        }
+      }
+    }
+    return docs;
+  };
+}
+
 async function buildSessionRuntime(
   underlying: ILLM,
   rootOverride: string | undefined,
@@ -745,6 +789,17 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
     specTaskResolver: createSpecTaskResolver((p) =>
       kiroPathToReal(p, rootOverride),
     ),
+    steeringProvider: createSteeringProvider(rootOverride),
+    // Kiro alignment (fTt: `fileTree: pTt(f, r)`): hand sub-agents the same
+    // Kiro-style tree snapshot the main agent gets, so they don't burn
+    // list_directory/file_search calls on orientation. Single-root layout is
+    // the common case; multi-root uses the primary mount like
+    // buildWorkspaceContext does.
+    fileTreeProvider: () => {
+      const { mounts } = getWorkspaceLayout(rootOverride);
+      if (mounts.length === 0) return "";
+      return getSessionFileTree(mounts[0].realPath);
+    },
     // Default chat path runs no classifier. The model opts into the spec
     // workflow via `start_spec_workflow`; only then does spec sub-intent
     // classification + the orchestrator prompt/tool whitelist apply.
@@ -1573,6 +1628,10 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           // show it when the user expands the card.
           let final = "";
           let reasoning = "";
+          // Kiro-aligned: when the subagent follows the return protocol, its
+          // subagent_response payload IS the final report — prefer it over the
+          // trailing assistant text (mirrors Kiro's extractResult).
+          let protocolFinal: string | undefined;
           try {
             for await (const msg of sub.messages ?? []) {
               const reasoningJob = (async () => {
@@ -1586,10 +1645,28 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               })();
               for await (const token of msg.text ?? []) final += token;
               await reasoningJob;
+              const calls = (msg as any).toolCalls ?? (msg as any).tool_calls;
+              if (Array.isArray(calls)) {
+                for (const call of calls) {
+                  if (call?.name !== "subagent_response") continue;
+                  let args: any = call.args ?? call.input;
+                  if (typeof args === "string") {
+                    try {
+                      args = JSON.parse(args);
+                    } catch {
+                      args = undefined;
+                    }
+                  }
+                  if (args && typeof args.response === "string") {
+                    protocolFinal = args.response;
+                  }
+                }
+              }
             }
           } catch {
             /* subagent text is best-effort */
           }
+          if (protocolFinal != null) final = protocolFinal;
           queue.push({
             kind: "toolResult",
             toolCallId: parentCardId,

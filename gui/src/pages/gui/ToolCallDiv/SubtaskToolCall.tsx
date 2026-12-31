@@ -1,5 +1,6 @@
 import { ToolCallState } from "core";
 import { useEffect, useRef, useState } from "react";
+import StyledMarkdownPreview from "../../../components/StyledMarkdownPreview";
 import { GenericToolCallCard } from "./GenericToolCallCard";
 import { GroupedToolCallHeader } from "./GroupedToolCallHeader";
 import { UserInputCard } from "./UserInputCard";
@@ -131,9 +132,8 @@ export function SubtaskToolCall({
             }`}
           />
         </span>
-        {/* Kiro `Z0e`: summary = [eye icon] + plain title — no "Sub-agent:"
-            prefix, no step counter, no chevron. */}
-        <span className="tool-call-title">{name}</span>
+        {/* Kiro 实测（CDP）：summary title = "Sub-agent: <name>"，无 chevron。 */}
+        <span className="tool-call-title">Sub-agent: {name}</span>
       </div>
 
       {hasTrace && (
@@ -168,12 +168,17 @@ export function SubtaskToolCall({
                   data-open={groupOpen ? "true" : "false"}
                   aria-hidden={!groupOpen}
                 >
-                  <div className="collapsible-content tool-call-group-content">
-                    {children.map((child) => (
-                      <div className="py-1" key={child.toolCallId}>
-                        {renderChild(child)}
-                      </div>
-                    ))}
+                  {/* Kiro 实测（CDP）：`.collapsible-content`（pad 4px 8px 0px）
+                      内层才是 `.tool-call-group-content`（flex column gap 4px），
+                      两个 class 必须分属两层，合在一层会互相覆盖 padding/gap。 */}
+                  <div className="collapsible-content">
+                    <div className="tool-call-group-content">
+                      {children.map((child) => (
+                        <div className="tool-call-view" key={child.toolCallId}>
+                          {renderChild(child)}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -182,7 +187,11 @@ export function SubtaskToolCall({
               <div className="whitespace-pre-wrap break-words">{reasoning}</div>
             )}
             {final && (
-              <div className="whitespace-pre-wrap break-words">{final}</div>
+              /* Kiro 实测（CDP）：final 报告是 details 末尾的 `.agent-message`
+                 markdown 块（kiro-streaming-text），不是纯文本。 */
+              <div className="agent-message">
+                <StyledMarkdownPreview source={final} />
+              </div>
             )}
           </div>
         </div>
