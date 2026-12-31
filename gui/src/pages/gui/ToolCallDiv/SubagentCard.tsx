@@ -91,12 +91,19 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
   const children = envelope?.children ?? [];
   const running = !isDone && children.length > 0;
 
-  const [expanded, setExpanded] = useState(false);
+  // Kiro `Z0e`: details stay visible while the sub-agent streams; no per-card
+  // chevron. Follow `running` until the user overrides it.
+  const [expanded, setExpanded] = useState(running);
   const [groupOpen, setGroupOpen] = useState(running);
+  const userToggledDetails = useRef(false);
   const userToggledGroup = useRef(false);
   useEffect(() => {
     if (userToggledGroup.current) return;
     setGroupOpen(running);
+  }, [running]);
+  useEffect(() => {
+    if (userToggledDetails.current) return;
+    setExpanded(running);
   }, [running]);
 
   // Plain-text result (old session or envelope parse failed): show it inline.
@@ -111,7 +118,7 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
               }`}
             />
           </span>
-          <span className="tool-call-title">Sub-agent: {name}</span>
+          <span className="tool-call-title">{name}</span>
         </div>
         {content && (
           <div className="agent-outcome-details">
@@ -128,8 +135,11 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
     <div className="agent-outcome">
       <div
         className="agent-outcome-summary cursor-pointer"
-        onClick={() => setExpanded(!expanded)}
-        title="Toggle sub-agent tools"
+        onClick={() => {
+          userToggledDetails.current = true;
+          setExpanded(!expanded);
+        }}
+        title="Toggle sub-agent details"
       >
         <span className={`agent-outcome-status ${statusClass}`}>
           <i
@@ -138,15 +148,8 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
             }`}
           />
         </span>
-        <span className="tool-call-title">Sub-agent: {name}</span>
-        {children.length > 0 && (
-          <span className="kiro-command-cwd">{children.length} steps</span>
-        )}
-        <i
-          className={`kiro-icon codicon codicon-chevron-right outcome-chevron ${
-            expanded ? "expanded" : ""
-          }`}
-        />
+        {/* Kiro `Z0e`: summary = [eye icon] + plain title. */}
+        <span className="tool-call-title">{name}</span>
       </div>
 
       {children.length > 0 && (
@@ -232,14 +235,11 @@ export function SubagentCard({ toolCallState }: SubagentCardProps) {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {envelope.final && expanded && (
-        <div className="agent-outcome-details">
-          <div className="whitespace-pre-wrap break-words text-xs">
-            {envelope.final}
+            {envelope.final && (
+              <div className="whitespace-pre-wrap break-words">
+                {envelope.final}
+              </div>
+            )}
           </div>
         </div>
       )}

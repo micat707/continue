@@ -154,25 +154,27 @@ export function CommandOutcomeCard({ payload }: CommandOutcomeCardProps) {
   // from the static markdown payload. `effectiveRunning` is false once the
   // completion event has flipped the live card in place.
   const viewText = isLive ? live.text : output;
-  const effectiveRunning = isLive && !live.done;
-  // `exitCode === null` means UNKNOWN, not failed: the command timed out, was
-  // interrupted, or the terminal never reported an exit status (this fork's
-  // shell integration doesn't always fire the end event). Only an EXPLICIT
-  // non-zero code is a failure — painting "unknown" red made successful
-  // builds (BUILD SUCCESS in the terminal) show a red status icon.
-  const exitCode = live.exitCode;
-  const viewFailed = effectiveRunning
-    ? false
-    : exitCode !== null && exitCode !== 0;
-  // Unknown exit status → amber "pending" badge, distinct from red "failed".
-  const viewUnknown = !effectiveRunning && exitCode === null;
+  // Kiro only concludes a command on `completed`/`failed`; every pending or
+  // running state stays in progress and never shows a result. Trust the
+  // payload's `running` flag (not just `isLive`) so a pending card without a
+  // runId can't flip to a conclusion before the command has actually ended.
+  const effectiveRunning = Boolean(data.running) && !(isLive && live.done);
+  // Kiro alignment: finalState = (exitCode === 0 || exitCode == null)
+  // ? Success : Error — a run without an exit code concludes Success; only an
+  // EXPLICIT non-zero code is a failure. There is no "unknown status" state.
+  // A completed card's authoritative exit code is in the static payload
+  // (`data.exitCode`), NOT in `live` — `live` is a useState seeded once on
+  // mount and only refreshed while `isLive`, so if the card mounted as a
+  // running card, `live.exitCode` stays null after the completed card arrives
+  // (or if the `done` progress event loses the race with the completed card).
+  // Mirror `viewText`: use the store only while live.
+  const exitCode = isLive ? live.exitCode : (data.exitCode ?? null);
+  const viewFailed = !effectiveRunning && exitCode !== null && exitCode !== 0;
   const statusClass = effectiveRunning
     ? "agent-icon-inProgress"
     : viewFailed
       ? "agent-icon-error"
-      : viewUnknown
-        ? "agent-icon-pending"
-        : "agent-icon-accepted";
+      : "agent-icon-accepted";
 
   return (
     <div
@@ -193,16 +195,11 @@ export function CommandOutcomeCard({ payload }: CommandOutcomeCardProps) {
           />
         </span>
         <span className="tool-call-title">Run Command</span>
-        {/* The conclusion belongs on the card itself — otherwise the user has
-            to expand the card and scroll to the very bottom of the output to
-            find out whether the command succeeded. */}
+        {/* Kiro shows only a status icon (running / complete / alert) in the
+            summary row — no "状态未知" / unknown-exit-code conclusion text. */}
         {!effectiveRunning && (
           <span className={`kiro-command-status ${statusClass}`}>
-            {viewFailed
-              ? `✗ 失败 (exit ${exitCode})`
-              : viewUnknown
-                ? "⚠ 状态未知"
-                : "✓ 成功"}
+            {viewFailed ? `✗ 失败 (exit ${exitCode})` : "✓ 成功"}
           </span>
         )}
         {cwd && (
@@ -256,12 +253,6 @@ export function CommandOutcomeCard({ payload }: CommandOutcomeCardProps) {
               >
                 {viewText.length > 0 ? viewText : "（无输出）"}
               </pre>
-              {viewUnknown && (
-                <div className="kiro-running-hint">
-                  退出码未知（命令超时、被中断，或终端未回传退出码）——
-                  状态未知不等于失败， 请点右上角终端图标查看命令的真实结局。
-                </div>
-              )}
             </>
           )}
         </div>

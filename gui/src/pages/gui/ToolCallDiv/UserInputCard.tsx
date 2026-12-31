@@ -2,6 +2,11 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import { ToolCallState } from "core";
 import { IdeMessengerContext } from "../../../context/IdeMessenger";
 import { useWebviewListener } from "../../../hooks/useWebviewListener";
+import { useAppSelector } from "../../../redux/hooks";
+import {
+  clearHitlPending,
+  markHitlPending,
+} from "../../../util/hitlPendingStore";
 
 export type Option = {
   title: string;
@@ -352,6 +357,9 @@ export function UserInputCard({
   toolCallState: ToolCallState;
 }) {
   const ideMessenger = useContext(IdeMessengerContext);
+  // Fallback owner session for the watchdog mark when an older IDE build
+  // omits `sessionId` on `userInputRequested`.
+  const activeSessionId = useAppSelector((s) => s.session.activeSessionId);
   const args = toolCallState.parsedArgs as
     | {
         question?: string;
@@ -366,6 +374,10 @@ export function UserInputCard({
   const isPending = toolCallState.status !== "done";
 
   const [pending, setPending] = useState<PendingQuestion | null>(null);
+  // Session the question belongs to (stamped by the extension on the request).
+  const [pendingSessionId, setPendingSessionId] = useState<string | undefined>(
+    undefined,
+  );
 
   const question = args?.question ?? "";
   const options: Option[] = useMemo(
@@ -388,6 +400,9 @@ export function UserInputCard({
     "userInputRequested",
     async (data) => {
       if (!isPending) return;
+      setPendingSessionId(
+        typeof data.sessionId === "string" ? data.sessionId : undefined,
+      );
       setPending({
         requestId: data.requestId,
         question: data.question,
@@ -416,6 +431,22 @@ export function UserInputCard({
   useEffect(() => {
     setLocalAnswer(null);
   }, [effective.requestId]);
+
+  // While this card is waiting for the human (question rendered, not yet
+  // answered), tell the stream watchdog that the owning session is paused on a
+  // HUMAN decision — same contract as the approval toolbar. Without this, the
+  // 3-minute inactivity watchdog kills the paused LLM stream ("模型响应流中断")
+  // whenever the user simply doesn't answer a clarification question in time.
+  // The mark is keyed by the session stamped on the request (falling back to
+  // the displayed session for older IDE builds) and cleared on answer/done/
+  // unmount so it can't leak into the next turn.
+  const waitingOnHuman = isPending && localAnswer === null;
+  const hitlSessionId = pendingSessionId ?? activeSessionId;
+  useEffect(() => {
+    if (!waitingOnHuman || !hitlSessionId) return;
+    markHitlPending(hitlSessionId);
+    return () => clearHitlPending(hitlSessionId);
+  }, [waitingOnHuman, hitlSessionId]);
 
   // Kiro's toolCallUpdate: when the tool result arrives, swap the interactive
   // question for a compact answered summary IN PLACE (same toolCallId key)

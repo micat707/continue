@@ -77,8 +77,12 @@ export function SubtaskToolCall({
   const running = !isDone && children.length > 0;
   const hasTrace = Boolean(prompt || reasoning || final || children.length);
 
-  const [expanded, setExpanded] = useState(false);
+  // Kiro `Z0e`: the subtask Details render inside the outer collapsible and
+  // stay visible while the sub-agent is streaming; no per-card chevron. Our
+  // outer `expanded` therefore follows `running` until the user overrides it.
+  const [expanded, setExpanded] = useState(running);
   const [groupOpen, setGroupOpen] = useState(running);
+  const userToggledDetails = useRef(false);
   const userToggledGroup = useRef(false);
 
   // Kiro's nested tool group follows the same streaming/tail rule: open while
@@ -86,6 +90,10 @@ export function SubtaskToolCall({
   useEffect(() => {
     if (userToggledGroup.current) return;
     setGroupOpen(running);
+  }, [running]);
+  useEffect(() => {
+    if (userToggledDetails.current) return;
+    setExpanded(running);
   }, [running]);
 
   const renderChild = (child: ToolCallState) => {
@@ -110,8 +118,11 @@ export function SubtaskToolCall({
     <div className="agent-outcome">
       <div
         className="agent-outcome-summary cursor-pointer"
-        onClick={() => setExpanded(!expanded)}
-        title="Toggle sub-agent tools"
+        onClick={() => {
+          userToggledDetails.current = true;
+          setExpanded(!expanded);
+        }}
+        title="Toggle sub-agent details"
       >
         <span className={`agent-outcome-status ${statusClass}`}>
           <i
@@ -120,15 +131,9 @@ export function SubtaskToolCall({
             }`}
           />
         </span>
-        <span className="tool-call-title">Sub-agent: {name}</span>
-        {children.length > 0 && (
-          <span className="kiro-command-cwd">{children.length} steps</span>
-        )}
-        <i
-          className={`kiro-icon codicon codicon-chevron-right outcome-chevron ${
-            expanded ? "expanded" : ""
-          }`}
-        />
+        {/* Kiro `Z0e`: summary = [eye icon] + plain title — no "Sub-agent:"
+            prefix, no step counter, no chevron. */}
+        <span className="tool-call-title">{name}</span>
       </div>
 
       {hasTrace && (
@@ -137,30 +142,12 @@ export function SubtaskToolCall({
           data-open={expanded ? "true" : "false"}
           aria-hidden={!expanded}
         >
+          {/* Kiro `Z0e` details: a chronological stream — task prompt, then the
+              grouped tool calls ("Running N tools"), then thought/result text.
+              No Task/Thinking/Result labels; `.subtask-entries` spaces them. */}
           <div className="agent-outcome-details subtask-entries">
             {prompt && (
-              <div className="subtask-trace-block">
-                <div className="subtask-trace-label">Task</div>
-                <div className="whitespace-pre-wrap break-words text-xs">
-                  {prompt}
-                </div>
-              </div>
-            )}
-            {reasoning && (
-              <div className="subtask-trace-block">
-                <div className="subtask-trace-label">Thinking</div>
-                <div className="whitespace-pre-wrap break-words text-xs">
-                  {reasoning}
-                </div>
-              </div>
-            )}
-            {final && (
-              <div className="subtask-trace-block">
-                <div className="subtask-trace-label">Result</div>
-                <div className="whitespace-pre-wrap break-words text-xs">
-                  {final}
-                </div>
-              </div>
+              <div className="whitespace-pre-wrap break-words">{prompt}</div>
             )}
             {children.length > 0 && (
               <div
@@ -190,6 +177,12 @@ export function SubtaskToolCall({
                   </div>
                 </div>
               </div>
+            )}
+            {reasoning && (
+              <div className="whitespace-pre-wrap break-words">{reasoning}</div>
+            )}
+            {final && (
+              <div className="whitespace-pre-wrap break-words">{final}</div>
             )}
           </div>
         </div>

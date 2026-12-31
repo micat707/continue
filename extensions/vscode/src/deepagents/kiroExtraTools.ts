@@ -11,6 +11,7 @@
  */
 
 import { DynamicStructuredTool } from "@langchain/core/tools";
+import { BRAND_DIR_NAME } from "core/util/constants";
 import { z } from "zod";
 import * as fs from "fs/promises";
 import * as path from "path";
@@ -55,7 +56,7 @@ type ArtifactWriter = (input: {
 export interface KiroExtraToolsDeps {
   /** Resolve a (possibly virtual) path to a real filesystem path. */
   toRealPath?: ToRealPath;
-  /** Resolve the primary workspace root for writing .kiro/hooks. */
+  /** Resolve the primary workspace root for writing hooks (under BRAND_DIR_NAME). */
   workspaceRoot?: WorkspaceRootResolver;
   sessionInfoUpdater?: SessionInfoUpdater;
   sessionId?: string;
@@ -381,7 +382,7 @@ function createHookTool(deps: KiroExtraToolsDeps) {
   const resolve = deps.toRealPath ?? DEFAULT_TO_REAL;
   return new DynamicStructuredTool({
     name: "create_hook",
-    description: `Creates a v2 hook file at \`.kiro/hooks/<id>.json\` that the agent executes directly.
+    description: `Creates a v2 hook file at \`${BRAND_DIR_NAME}/hooks/<id>.json\` that the agent executes directly.
 
 v2 hooks are JSON files the agent reads at session start and executes in-process. No IDE round-trip needed.
 
@@ -466,7 +467,7 @@ Matcher (optional regex):
         return 'prompt is required when actionType is "agent"';
       }
       const root = deps.workspaceRoot ? deps.workspaceRoot() : process.cwd();
-      const hookDir = path.join(root, ".kiro", "hooks");
+      const hookDir = path.join(root, BRAND_DIR_NAME, "hooks");
       await fs.mkdir(hookDir, { recursive: true });
       const hookPath = path.join(hookDir, `${input.id}.json`);
       const action =

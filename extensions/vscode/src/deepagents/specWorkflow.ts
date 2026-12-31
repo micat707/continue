@@ -1,3 +1,4 @@
+import { BRAND_DIR_NAME } from "core/util/constants";
 import { z } from "zod";
 import { tool } from "langchain";
 import { createMiddleware, type AgentMiddleware } from "langchain";
@@ -161,7 +162,7 @@ Set \`preset\` to the chosen phase: "requirements" for Start with Requirements,
 "design" for Start with Design, or omit it to let the sub-agent continue with
 the next missing document.
 
-The sub-agent creates, under \`.kiro/specs/<feature-name>/\`:
+The sub-agent creates, under \`${BRAND_DIR_NAME}/specs/<feature-name>/\`:
 - \`requirements.md\` — EARS-style acceptance criteria, one requirement per
   \`### Requirement\` with \`#### Acceptance Criteria\` (WHEN/THEN/SHALL).
 - \`design.md\` — architecture and key decisions, with concrete file paths and
