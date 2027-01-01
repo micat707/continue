@@ -22,20 +22,21 @@ created: 2026-10-09
 
 ## 📚 文档清单
 
-| 笔记                                          | 定位                 | 一句话                                                                           |
-| --------------------------------------------- | -------------------- | -------------------------------------------------------------------------------- |
-| [[实现一个类 Continue 的带界面 VS Code 插件]] | 方法论               | 从零开始，要实现哪些接口/钩子的通用指南                                          |
-| [[Continue 如何实现 VS Code 的钩子与接口]]    | 源码剖析             | Continue 真实代码是怎么落地那些接口的                                            |
-| [[VS Code Webview API]]                       | 基础                 | 自建界面方案的底层 API                                                           |
-| [[VS Code Chat Participant API]]              | 基础                 | 复用原生 Chat 面板的底层 API                                                     |
-| [[Continue 的 Diff 生成与渲染]]               | 源码剖析             | 编辑文件从模型意图到行内绿/红高亮的全链路                                        |
-| [[改造 Continue 为右侧锁死 Chat 面板]]        | fork 定制 · 复现记录 | 禁用原生 chat + Continue 面板移到右侧并锁死,升级后照此复现                       |
-| [[构建与打包脚本速查]]                        | 工具 · 速查          | Continue(monorepo)与 VS Code fork 各自的编译/打包/启动命令                       |
-| [[Kiro 从 Continue 到自研的演变对照]]         | 逆向对照             | 对比两版 kiro-agent 清单,看 Kiro 如何从基于 Continue 演变到完全自研              |
-| [[Kiro 的 ACP 工具与扩展方法清单]]            | 逆向对照 · 协议      | Kiro 三层工具路径、5 个 ClientCapabilityTool、120 个 `_kiro/*` 方法              |
-| [[把 Continue 内置进 fork 发行版]]            | 发布 · 方案          | 下载即带 Continue 的产物内置方案(可行性/机制/风险,探讨阶段)                      |
-| [[工具卡片路由与状态模型对比]]                | 逆向对照 · 待决策    | Kiro 按 id 状态切片 vs Continue 按工具名 switch：性能/抖动/老会话重建对比        |
-| [[会话与文件变更存储对齐 Kiro 的优化方案]]    | fork 定制 · 重构记录 | 会话改 JSONL + 文件变更内容寻址快照 + 取消 diffSnapshots + `BRAND_DIR_NAME` 统一 |
+| 笔记                                          | 定位                 | 一句话                                                                            |
+| --------------------------------------------- | -------------------- | --------------------------------------------------------------------------------- |
+| [[实现一个类 Continue 的带界面 VS Code 插件]] | 方法论               | 从零开始，要实现哪些接口/钩子的通用指南                                           |
+| [[Continue 如何实现 VS Code 的钩子与接口]]    | 源码剖析             | Continue 真实代码是怎么落地那些接口的                                             |
+| [[VS Code Webview API]]                       | 基础                 | 自建界面方案的底层 API                                                            |
+| [[VS Code Chat Participant API]]              | 基础                 | 复用原生 Chat 面板的底层 API                                                      |
+| [[Continue 的 Diff 生成与渲染]]               | 源码剖析             | 编辑文件从模型意图到行内绿/红高亮的全链路                                         |
+| [[改造 Continue 为右侧锁死 Chat 面板]]        | fork 定制 · 复现记录 | 禁用原生 chat + Continue 面板移到右侧并锁死,升级后照此复现                        |
+| [[构建与打包脚本速查]]                        | 工具 · 速查          | Continue(monorepo)与 VS Code fork 各自的编译/打包/启动命令                        |
+| [[Kiro 从 Continue 到自研的演变对照]]         | 逆向对照             | 对比两版 kiro-agent 清单,看 Kiro 如何从基于 Continue 演变到完全自研               |
+| [[Kiro 的 ACP 工具与扩展方法清单]]            | 逆向对照 · 协议      | Kiro 三层工具路径、5 个 ClientCapabilityTool、120 个 `_kiro/*` 方法               |
+| [[把 Continue 内置进 fork 发行版]]            | 发布 · 方案          | 下载即带 Continue 的产物内置方案(可行性/机制/风险,探讨阶段)                       |
+| [[工具卡片路由与状态模型对比]]                | 逆向对照 · 待决策    | Kiro 按 id 状态切片 vs Continue 按工具名 switch：性能/抖动/老会话重建对比         |
+| [[会话与文件变更存储对齐 Kiro 的优化方案]]    | fork 定制 · 重构记录 | 会话改 JSONL + 文件变更内容寻址快照 + 取消 diffSnapshots + `BRAND_DIR_NAME` 统一  |
+| [[子代理与 Kiro 对齐设计]]                    | 逆向对照 · 落地设计  | 6 个 presets/上下文注入/subagent_response 回传/preset 阶段/spec 编排/子卡流式嵌套 |
 
 ---
 
@@ -83,6 +84,9 @@ flowchart TD
 >
 > [!tip] 我想**对齐 Kiro 的会话 / 文件变更存储**（我们已落地的重构）
 > 直接看 [[会话与文件变更存储对齐 Kiro 的优化方案]]：Kiro 的 `messages.jsonl`/`snapshots` 模型、Continue 原状痛点、新目录结构、逐文件改动表、`BRAND_DIR_NAME` 常量统一与验证。
+
+> [!tip] 我想**了解子代理如何与 Kiro 对齐**（已落地）
+> 直接看 [[子代理与 Kiro 对齐设计]]：`invoke_sub_agent` presets 清单、steering/fileTree/contextFiles/specTask 注入通道、`subagent_response` 回传与 handoff files、preset 阶段化提示词、spec 生成/执行编排，以及子卡流式嵌套渲染（`agentSubtaskId`）。
 
 ---
 
