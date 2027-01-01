@@ -5,7 +5,11 @@ import { IdeMessengerContext } from "../context/IdeMessenger";
 import { FromCoreProtocol } from "core/protocol";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
 import { setConfigLoading, setConfigResult } from "../redux/slices/configSlice";
-import { addArtifact, setArtifacts } from "../redux/slices/artifactsSlice";
+import {
+  addArtifact,
+  clearArtifacts,
+  setArtifacts,
+} from "../redux/slices/artifactsSlice";
 import { setLastNonEditSessionEmpty } from "../redux/slices/editState";
 import { updateIndexingStatus } from "../redux/slices/indexingSlice";
 import {
@@ -307,35 +311,62 @@ function ParallelListeners() {
     );
   });
 
-  // Kiro-aligned artifacts: create_artifact pushes here; store for the panel
-  // and inline previews (! [title](kiro-artifact://id)).
-  useWebviewListener("artifactPush", async (data) => {
-    dispatch(addArtifact(data));
-  });
+  // Kiro-aligned artifacts (useArtifactsSync): the store is scoped to the
+  // active session. A push that arrived while listArtifacts was in flight wins
+  // over the stale list response.
+  const artifactPushReceivedRef = useRef(false);
 
-  // Disk-backed store: bulk replace after reload or watcher change.
+  // Legacy single-item push (only the no-store fallback path sends it); ignore
+  // anything not belonging to the active session.
+  useWebviewListener(
+    "artifactPush",
+    async (data) => {
+      if (data.sessionId === sessionId) {
+        artifactPushReceivedRef.current = true;
+        dispatch(addArtifact(data));
+      }
+    },
+    [sessionId],
+  );
+
+  // Disk-backed store: full replace for the active session after create /
+  // dismiss / watcher change. Events are session-scoped, so ignore others.
   useWebviewListener(
     "artifactPushBulk",
     async (data) => {
-      if (!data.sessionId || data.sessionId === sessionId) {
+      if (data.sessionId === sessionId) {
+        artifactPushReceivedRef.current = true;
         dispatch(setArtifacts(data.artifacts));
       }
     },
     [sessionId],
   );
 
-  // Rebuild artifacts from the disk store whenever the active session changes
-  // (e.g. webview reload / reload window) — Kiro's readManifest projection.
+  // Session switch / webview reload: drop the previous session's cached list
+  // (Kiro's removeSessionArtifacts on cleanup) and rehydrate from the disk
+  // store via listArtifacts. If a push lands first, keep the push.
   useEffect(() => {
     if (!sessionId) return;
+    let cancelled = false;
+    artifactPushReceivedRef.current = false;
+    dispatch(clearArtifacts());
     void ideMessenger
       .request("artifactList", { sessionId })
       .then((res) => {
-        if (res.status === "success" && Array.isArray(res.content)) {
+        if (
+          !cancelled &&
+          !artifactPushReceivedRef.current &&
+          res.status === "success" &&
+          Array.isArray(res.content)
+        ) {
           dispatch(setArtifacts(res.content));
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+      dispatch(clearArtifacts());
+    };
   }, [sessionId, ideMessenger, dispatch]);
 
   useWebviewListener("indexing/statusUpdate", async (data) => {

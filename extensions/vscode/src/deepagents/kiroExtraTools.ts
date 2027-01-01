@@ -636,44 +636,57 @@ Notes:
         return `${input.kind} artifacts require content or sourcePath`;
       }
       let payload: ArtifactPayload;
-      if (deps.artifactWriter && deps.sessionId) {
-        // Kiro-aligned: persist under globalStorage/artifacts/<session>/ with
-        // a manifest; survives webview reload and IDE restart.
-        payload = await deps.artifactWriter({
-          sessionId: deps.sessionId,
-          title: input.title,
-          kind: input.kind,
-          content: input.content,
-          sourcePath: input.sourcePath,
-          format: input.format,
-          toRealPath: resolve,
-        });
-      } else {
-        // Fallback (no store initialized): legacy tmpdir approach.
-        const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        const ext = input.format || EXT_BY_KIND[input.kind] || "bin";
-        const dir = path.join(os.tmpdir(), "micat-artifacts");
-        await fs.mkdir(dir, { recursive: true });
-        const filePath = path.join(dir, `${id}.${ext}`);
-        let content = input.content ?? "";
-        if (input.sourcePath) {
-          await fs.copyFile(resolve(input.sourcePath), filePath);
-          if (inlineKinds.includes(input.kind))
-            content = await fs.readFile(filePath, "utf8");
+      try {
+        if (deps.artifactWriter && deps.sessionId) {
+          // Persist under `<sessionFolder>/artifacts/` (sibling of `snapshots/`
+          // in `~/.king/sessions/<workspaceHash>/sess_<id>`) with a manifest;
+          // survives webview reload and IDE restart.
+          payload = await deps.artifactWriter({
+            sessionId: deps.sessionId,
+            title: input.title,
+            kind: input.kind,
+            content: input.content,
+            sourcePath: input.sourcePath,
+            format: input.format,
+            toRealPath: resolve,
+          });
         } else {
-          await fs.writeFile(filePath, content, "utf8");
+          // Fallback (no store initialized): legacy tmpdir approach.
+          const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          const ext = input.format || EXT_BY_KIND[input.kind] || "bin";
+          const dir = path.join(os.tmpdir(), "micat-artifacts");
+          await fs.mkdir(dir, { recursive: true });
+          const filePath = path.join(dir, `${id}.${ext}`);
+          let content = input.content ?? "";
+          if (input.sourcePath) {
+            await fs.copyFile(resolve(input.sourcePath), filePath);
+            if (inlineKinds.includes(input.kind))
+              content = await fs.readFile(filePath, "utf8");
+          } else {
+            await fs.writeFile(filePath, content, "utf8");
+          }
+          payload = {
+            id,
+            title: input.title,
+            kind: input.kind,
+            content,
+            filePath,
+            ...(input.format ? { format: input.format } : {}),
+            url: `kiro-artifact://${id}`,
+            sessionId: deps.sessionId,
+            createdAt: new Date().toISOString(),
+          };
         }
-        payload = {
-          id,
-          title: input.title,
-          kind: input.kind,
-          content,
-          filePath,
-          ...(input.format ? { format: input.format } : {}),
-          url: `kiro-artifact://${id}`,
-          sessionId: deps.sessionId,
-          createdAt: new Date().toISOString(),
-        };
+      } catch (e: any) {
+        // Kiro returns artifact failures (missing source, oversized file, …)
+        // as a tool error the model can react to. Throwing here aborted the
+        // whole agent turn with "[DeepAgent interrupted: ENOENT ...]".
+        const resolved = input.sourcePath
+          ? resolve(input.sourcePath)
+          : undefined;
+        return `Artifact creation failed: ${e?.message ?? String(e)}${
+          resolved ? ` (resolved sourcePath: ${resolved})` : ""
+        }`;
       }
       const { id, url, filePath } = payload;
       // Note: with the disk store, artifactWriter already notifies listeners,

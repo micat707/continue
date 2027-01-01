@@ -232,9 +232,30 @@ export const SPEC_ORCHESTRATOR_TOOLS: string[] = [
  */
 export function kiroPathToReal(input: string, rootOverride?: string): string {
   const raw = input.trim().replace(/\\/g, "/");
+  const { mounts, singleRoot } = getWorkspaceLayout(rootOverride);
+
+  // Virtual tool paths ("/.king/specs/x.md", "/tmp/x") map onto the workspace
+  // mounts — resolve them BEFORE path.isAbsolute: on Windows
+  // `path.isAbsolute("/foo")` is true, which used to send virtual paths to the
+  // drive root (D:\\.king\...) instead of the workspace root (create_artifact
+  // with sourcePath "/.king/specs/.../design.md" failed with ENOENT).
+  // UNC paths ("//server/share") and drive paths ("C:/...") stay real.
+  if (raw.startsWith("/") && !raw.startsWith("//")) {
+    const leading = raw.replace(/^\/+/, "");
+    const parts = leading.split("/").filter(Boolean);
+    const mount =
+      singleRoot || parts.length === 0
+        ? mounts[0]
+        : mounts.find((m) => m.name.toLowerCase() === parts[0].toLowerCase());
+    if (mount) {
+      const rest = singleRoot ? parts : parts.slice(1);
+      return path.join(mount.realPath, ...rest);
+    }
+    return path.resolve(raw);
+  }
+
   if (path.isAbsolute(raw)) return path.normalize(raw);
 
-  const { mounts, singleRoot } = getWorkspaceLayout(rootOverride);
   const leading = raw.replace(/^\/+/, "");
   const parts = leading.split("/").filter(Boolean);
   const mount =

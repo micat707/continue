@@ -49,6 +49,26 @@ export class SpecWorkflowController {
 const SPEC_ONLY_TOOLS = new Set(["taskList", "taskGet", "taskUpdate"]);
 
 /**
+ * Kiro alignment: the spec-generation orchestrator is READ-ONLY. All
+ * directory/file writes and commands belong to the sub-agent (fs_write already
+ * mkdirs parent dirs, so the sub-agent never needs a top-level `mkdir` run).
+ * Blocking these tools on the main agent prevents the "Run Command (mkdir)"
+ * card rendering OUTSIDE the Sub-agent card (a main-agent execute has no
+ * `agentSubtaskId`, so the GUI draws it at the top level — Kiro never does).
+ */
+const GENERATION_BLOCKED_TOOLS = new Set([
+  "execute_pwsh",
+  "control_pwsh_process",
+  "fs_write",
+  "fs_append",
+  "append_lines",
+  "str_replace",
+  "delete_file",
+  "create_artifact",
+  "create_hook",
+]);
+
+/**
  * Prompt used once the model has entered the spec workflow and the sub-intent
  * is specGeneration (i.e. not "run existing tasks"). It drives Kiro-style
  * clarify → requirements → design → tasks, asking the user to confirm each
@@ -182,6 +202,14 @@ will ask to run the tasks (e.g. "run all tasks") — you will then be switched t
 the task execution orchestrator.
 
 ## Rules
+- This phase is READ-ONLY for you. Do NOT create directories, run commands
+  (\`execute_pwsh\` / mkdir / New-Item) or write any files — the execute and
+  file-write tools are unavailable in this phase on purpose. The sub-agent
+  creates \`${BRAND_DIR_NAME}/specs/<feature-name>/\` itself when it writes the
+  documents (parent directories are created automatically).
+- Spec paths use \`${BRAND_DIR_NAME}\` ONLY (e.g.
+  \`${BRAND_DIR_NAME}/specs/<feature-name>/requirements.md\`). NEVER use
+  \`.kiro/\` — that directory belongs to a different product.
 - Do NOT write production code or run builds/tests in this phase. Your job is
   only to clarify (one card), delegate to the sub-agent, and report results.
 - ALL spec document writing is done by the \`feature-requirements-first-workflow\`
@@ -299,11 +327,19 @@ export function createSpecWorkflowMiddleware(
       return handler(next);
     }
 
-    // Generation mode: full tool set (including task tools) + spec prompt.
+    // Generation mode: read-only orchestrator (Kiro alignment) — full read /
+    // user_input / task tools, but NO write or execute tools (the sub-agent
+    // owns every directory/file operation) + spec prompt.
     const next: any = {
       ...request,
       systemMessage: new SystemMessage({ content: SPEC_GENERATION_PROMPT }),
     };
+    if (Array.isArray(request?.tools)) {
+      next.tools = request.tools.filter(
+        (t: any) =>
+          typeof t?.name !== "string" || !GENERATION_BLOCKED_TOOLS.has(t.name),
+      );
+    }
     return handler(next);
   };
 

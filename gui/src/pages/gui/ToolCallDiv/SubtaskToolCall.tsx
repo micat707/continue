@@ -81,20 +81,23 @@ export function SubtaskToolCall({
   // Kiro `Z0e`: the subtask Details render inside the outer collapsible and
   // stay visible while the sub-agent is streaming; no per-card chevron. Our
   // outer `expanded` therefore follows `running` until the user overrides it.
+  // Kiro keeps the card OPEN once the run started — even after the sub-agent
+  // finishes (CDP 实测：完成态的 Sub-agent 卡仍展示子工具列表), so we only
+  // ever auto-OPEN, never auto-collapse.
   const [expanded, setExpanded] = useState(running);
   const [groupOpen, setGroupOpen] = useState(running);
   const userToggledDetails = useRef(false);
   const userToggledGroup = useRef(false);
 
-  // Kiro's nested tool group follows the same streaming/tail rule: open while
-  // the parent sub-agent is running, collapsed once its result arrives.
+  // Kiro's nested tool group follows the same rule: open while the parent
+  // sub-agent is running and stay open after its result arrives.
   useEffect(() => {
     if (userToggledGroup.current) return;
-    setGroupOpen(running);
+    if (running) setGroupOpen(true);
   }, [running]);
   useEffect(() => {
     if (userToggledDetails.current) return;
-    setExpanded(running);
+    if (running) setExpanded(true);
   }, [running]);
 
   const renderChild = (child: ToolCallState) => {

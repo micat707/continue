@@ -123,6 +123,8 @@ export class DeepAgentChatPanel {
   }> = [];
   /** Optional manual override; undefined = follow VS Code workspace folders. */
   private rootOverride?: string;
+  /** Per-panel artifact session id (Kiro artifacts are always session-scoped). */
+  private readonly panelSessionId = `deepagent-panel-${randomUUID()}`;
 
   private constructor(
     panel: vscode.WebviewPanel,
@@ -244,7 +246,7 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
       // web_search + web_fetch mirror Kiro's search-then-read web workflow.
       tools: createDeepAgentTools({
         surface: "webview",
-        sessionId: "deepagent-chat-panel",
+        sessionId: this.panelSessionId,
         rootOverride: this.rootOverride,
         specController,
         kiroExtraDeps: {
@@ -255,7 +257,7 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           pushArtifact: (payload) => {
             this.panel.webview.postMessage({ type: "artifact", payload });
           },
-          sessionId: "deepagent-chat-panel",
+          sessionId: this.panelSessionId,
           artifactWriter: createArtifact,
           symbolResolver: async (filePath, content) => {
             const { getSymbolsForFile } = require("core/util/treeSitter");

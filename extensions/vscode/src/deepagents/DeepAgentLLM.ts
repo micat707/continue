@@ -911,6 +911,14 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
     // by the last read). Full input keeps each range as its own card while
     // still letting the HITL pre-card and the real call dedupe to the same id.
     const toolCardIdsByFingerprint = new Map<string, string>();
+    // Kiro alignment: a nested (sub-agent) tool that pauses on HITL must show
+    // its pending card INSIDE the Sub-agent card, not at the top level. Kiro's
+    // nested permission events carry `origin` (the sub-session), so the GUI
+    // always knows the owner; our LangGraph interrupt surfaces on the MAIN run
+    // without ownership info. collect() sets this while awaiting each sub tool
+    // (the interrupt can only fire while one sub tool is executing), and
+    // emitHitlToolCards reads it to tag the pre-card with the owner card id.
+    let activeSubagentCardId: string | undefined;
     const toolCardFingerprint = (name: string, input: string): string => {
       try {
         // Canonicalise key order so identical args always produce one signature.
@@ -947,7 +955,18 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               function: { name, arguments: input },
               // Keep the Kiro-style search/read icon (not a spinner) while the
               // approval panel is open; the result will flip it to done.
-              _meta: { kiro: { pendingApproval: true } },
+              // Kiro alignment: if the interrupted tool belongs to a sub-agent
+              // (collect() is awaiting its output), tag the card so it nests
+              // inside that Sub-agent card (Kiro's nested permission events
+              // carry `origin`; our interrupt doesn't, so we track it here).
+              _meta: {
+                kiro: {
+                  pendingApproval: true,
+                  ...(activeSubagentCardId
+                    ? { agentSubtaskId: activeSubagentCardId }
+                    : {}),
+                },
+              },
             },
           });
         }
@@ -1039,9 +1058,11 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
         subName: string;
       }> = [];
       // Parent cards that must reach "done" even if no subagent handle arrives.
+      // `fallback` resolves lazily — the outer tool's output promise is only
+      // awaited if the subagent stream never yields a handle for this card.
       const pendingSubagentResults: Array<{
         cardId: string;
-        fallback: string;
+        fallback: string | Promise<string>;
         emitted: boolean;
       }> = [];
       // Kiro-aligned authoritative names: run.extensions.toolNames is fed by
@@ -1350,6 +1371,42 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                   },
                 });
               }
+              // invoke_sub_agent: record the correlation and SKIP the output
+              // await below. toolProducer must NOT block on the subagent run:
+              // runSubagentProducer waits for it, so blocking here meant
+              // collect() only started AFTER the whole subagent finished and
+              // every child card was streamed post-hoc instead of LIVE (Kiro
+              // streams them while the sub-agent runs).
+              if (name === "invoke_sub_agent") {
+                let subName = "sub-agent";
+                try {
+                  const obj = JSON.parse(input) as { name?: unknown };
+                  if (typeof obj.name === "string") subName = obj.name;
+                } catch {
+                  /* keep default */
+                }
+                subagentInvocations.push({
+                  modelCallId: String(call.id ?? ""),
+                  structuredId: structuredToolCallId,
+                  subName,
+                });
+                // Detached fallback: only used if run.subagents yields no
+                // handle for this invocation (delegation failed early).
+                const fallback = (async () => {
+                  try {
+                    return formatToolOutput(await call.output);
+                  } catch {
+                    return "sub-agent failed";
+                  }
+                })();
+                pendingSubagentResults.push({
+                  cardId: structuredToolCallId,
+                  fallback,
+                  emitted: false,
+                });
+                toolCount += 1;
+                continue;
+              }
               let output = "";
               try {
                 // The execute tool's result must reach the GUI as a JSON
@@ -1413,31 +1470,8 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                 }
               }
               toolCount += 1;
-              // invoke_sub_agent: record the correlation so subagentProducer
-              // can find this card. Do NOT emit a result here — the flat child
-              // tool calls + final text from subagentProducer complete it. The
-              // outer tool's own output is kept as a fallback for the case where
-              // run.subagents yields no handle at all.
-              if (name === "invoke_sub_agent") {
-                let subName = "sub-agent";
-                try {
-                  const obj = JSON.parse(input) as { name?: unknown };
-                  if (typeof obj.name === "string") subName = obj.name;
-                } catch {
-                  /* keep default */
-                }
-                subagentInvocations.push({
-                  modelCallId: String(call.id ?? ""),
-                  structuredId: structuredToolCallId,
-                  subName,
-                });
-                pendingSubagentResults.push({
-                  cardId: structuredToolCallId,
-                  fallback: output,
-                  emitted: false,
-                });
-                continue;
-              }
+              // (invoke_sub_agent is handled ABOVE this point — toolProducer
+              // must never block on the subagent run, see the early continue.)
               if (structured && name === "user_input") {
                 // Complete the eager question card with the SAME id it was
                 // mounted with, so the GUI flips it to done and shows the
@@ -1537,6 +1571,26 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           parentCardId: string,
         ): Promise<void> => {
           if (!parentCardId) return;
+          // From sub start until sub end, every HITL interrupt on the main run
+          // belongs to THIS sub-agent (it runs one tool at a time). Set at
+          // entry — not per call — so a pause BEFORE the first tool event
+          // reaches this iterator (channel buffering during the interrupt) is
+          // still attributed to the right owner card. Nested collect restores
+          // the previous owner on exit.
+          const prevOwner = activeSubagentCardId;
+          activeSubagentCardId = parentCardId;
+          try {
+            await collectInner(sub, depth, parentCardId);
+          } finally {
+            activeSubagentCardId = prevOwner;
+          }
+        };
+
+        const collectInner = async (
+          sub: any,
+          depth: number,
+          parentCardId: string,
+        ): Promise<void> => {
           if (depth < 3) {
             for await (const call of sub.toolCalls ?? []) {
               if (_signal?.aborted) break;
@@ -1549,7 +1603,19 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               // output resolves, reuse the eager card's id for the result so
               // the SAME card closes and shows the answer.
               const isUserInput = childName === "user_input";
-              const childId = `deepagent-sub-${parentCardId}-${call.id ?? uuidv4()}`;
+              // Kiro alignment: reuse the HITL pre-card when one exists for
+              // this tool (same fingerprint) so the pending card and the real
+              // result are the SAME card — the tagged emit below carries
+              // agentSubtaskId and the GUI merges it in place, nesting the
+              // approval-time card under this Sub-agent card.
+              const childFp = toolCardFingerprint(childName, inputText);
+              const existingChildCardId = toolCardIdsByFingerprint.get(childFp);
+              const childId =
+                existingChildCardId ??
+                `deepagent-sub-${parentCardId}-${call.id ?? uuidv4()}`;
+              if (!existingChildCardId) {
+                toolCardIdsByFingerprint.set(childFp, childId);
+              }
               if (!isUserInput) {
                 queue.push({
                   kind: "toolCall",
@@ -1565,6 +1631,46 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                     },
                   },
                 });
+              } else {
+                // Kiro alignment: a sub-agent's user_input question renders
+                // INSIDE its Sub-agent card (SubtaskToolCall), not at the top
+                // level. The interactive card is mounted eagerly by the
+                // user_input emitter while the tool func runs — its id lands
+                // in `userInputCardIds` a moment after this call starts. Wait
+                // briefly for it, then re-emit the SAME card with the subtask
+                // tag; the GUI folds same-id deepagent toolCalls into the
+                // existing state in place (Kiro toolCallUpdate semantics), so
+                // the open question jumps into the Sub-agent card while the
+                // user is still answering it.
+                void (async () => {
+                  for (let i = 0; i < 100; i++) {
+                    if (_signal?.aborted) return;
+                    const eagerId = userInputCardIds[0];
+                    if (eagerId) {
+                      queue.push({
+                        kind: "toolCall",
+                        toolCall: {
+                          id: eagerId,
+                          type: "function",
+                          // NOTE: deliberately NO `arguments` here. The eager
+                          // card already carries the NORMALIZED multi-question
+                          // input; re-sending the RAW model args (this call's
+                          // input) would regress the rendered card to a blank
+                          // single-question shape. Only the subtask tag matters.
+                          function: { name: "user_input" },
+                          _meta: {
+                            kiro: {
+                              agentSubtaskId: parentCardId,
+                              toolId: "user_input",
+                            },
+                          },
+                        },
+                      });
+                      return;
+                    }
+                    await new Promise((r) => setTimeout(r, 30));
+                  }
+                })();
               }
               let output = "";
               let status = "finished";
@@ -1695,13 +1801,13 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
         }
       };
 
-      // textProducer streams tokens live. toolProducer must finish before
-      // subagentProducer so the parent invoke_sub_agent card is pushed first —
-      // the flat child tool calls then arrive and the GUI groups them under it.
-      // run.subagents is log-backed (StreamChannel), so iterating it after the
-      // tool stream still yields every handle.
-      await Promise.all([textProducer, toolProducer]);
-      await runSubagentProducer();
+      // textProducer streams tokens live. The parent invoke_sub_agent card is
+      // pushed by toolProducer as soon as the call event appears (before the
+      // subagent run starts), so runSubagentProducer can run CONCURRENTLY and
+      // stream its flat child tool calls LIVE while the sub-agent runs (Kiro
+      // behavior). run.subagents is log-backed (StreamChannel): iterating it
+      // here still yields every handle, but no later than the run itself.
+      await Promise.all([textProducer, toolProducer, runSubagentProducer()]);
       // Emit a fallback result for any invoke_sub_agent card that no subagent
       // handle completed (e.g. the delegation failed before a run was created).
       for (const pr of pendingSubagentResults) {
@@ -1709,7 +1815,7 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           queue.push({
             kind: "toolResult",
             toolCallId: pr.cardId,
-            content: pr.fallback,
+            content: await pr.fallback,
           });
           pr.emitted = true;
         }

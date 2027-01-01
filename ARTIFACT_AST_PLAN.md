@@ -8,7 +8,7 @@
 >
 > - read_code：符号解析改为注入式 `symbolResolver`（调用点 `require("core/util/treeSitter").getSymbolsForFile`），按 Kiro 语义分组输出（class/function + signature + line + implementation），1MB 拒绝、64KB 截断、selector 查实现、目录递归；无 resolver 时降级正则。
 > - create_artifact：运行时返回 `kiro-artifact://<id>`；经 `artifactBridge` 推送 `artifactPush` 协议；GUI 新增 artifactsSlice + 独立侧边 ArtifactPanel（列表 + 全屏查看 ArtifactView，按 kind 分派 markdown/mermaid/svg/html/code/image/pdf-office）+ InputToolbar 入口按钮 + StyledMarkdownPreview 内联预览（同时识别 kiro-artifact:// 与 micat-artifact://）。
-> - 磁盘 store（后续按 Kiro 补齐）：`artifactStore.ts` 以 `globalStorageUri/artifacts` 为根，按会话分目录，落盘 payload + `manifest.json`，读取时过滤 stale 项，per-session 写锁，watcher 跨窗口同步；`artifactList` / `artifactDelete` / `artifactPushBulk` 全链路接线完成，GUI redux 只作为磁盘状态的投影。
+> - 磁盘 store（后续按 Kiro 补齐）：`artifactStore.ts` 落盘 payload + `manifest.json`，读取时过滤 stale 项，per-session 写锁，watcher 跨窗口同步；`artifactList` / `artifactDelete` / `artifactPushBulk` 全链路接线完成，GUI redux 只作为磁盘状态的投影。**存储位置后续改为与 `snapshots/` 同层级**：`~/.king/sessions/<workspaceHash>/sess_<id>/artifacts/`（不再用 Kiro 的 `globalStorageUri/artifacts`），与消息/快照/changedFiles 同属一个会话目录，`history.delete` / `clearAll` 自动连带清理。
 > - 校验：描述 103/103、spec 17/17、intent 22/22、artifact store 运行时生命周期验证通过（create/list/delete）；扩展 typecheck 379=基线、GUI tsc 509=基线且 artifact 相关文件无新增错误；全量 `npm run esbuild` 被当前环境的 `node_modules/core` untrusted mount point 阻断（与本次改动无关）。
 > - 注意：GUI 由用户 vite watch 热更新（未手动 build）；tree-sitter wasm 在 `extensions/vscode/out/tree-sitter-wasms` 需构建脚本就位。
 

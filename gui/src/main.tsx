@@ -1,3 +1,7 @@
+// Must evaluate before any component creates a ResizeObserver: captures each
+// observer's construction stack and prints it when Chromium logs the native
+// "ResizeObserver loop completed with undelivered notifications." warning.
+import "./util/resizeObserverDebug";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { Provider } from "react-redux";

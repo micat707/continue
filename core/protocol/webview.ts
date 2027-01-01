@@ -76,7 +76,8 @@ export type ToWebviewFromIdeOrCoreProtocol = {
   /** Bulk push after reload / watcher change: replace all artifacts for a session. */
   artifactPushBulk: [
     {
-      sessionId?: string;
+      /** Always set; the GUI ignores pushes for non-active sessions. */
+      sessionId: string;
       artifacts: Array<{
         id: string;
         title: string;

@@ -104,6 +104,10 @@ export const deleteSession = createAsyncThunk<void, string, ThunkApiType>(
     if (result.status === "error") {
       throw new Error(result.error);
     }
+    // Kiro deletes the session's artifact store alongside the session itself.
+    await extra.ideMessenger
+      .request("artifactClearSession", { sessionId: id })
+      .catch(() => {});
     void dispatch(refreshSessionMetadata({}));
   },
 );

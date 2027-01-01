@@ -34,11 +34,19 @@ import {
 import {
   USER_INPUT_DESCRIPTION,
   USER_INPUT_MALFORMED_MESSAGE,
+  USER_INPUT_OPTIONS_REQUIRED_MESSAGE,
   userInputSchema,
   requestUserInput,
   formatUserInputResult,
-  normalizeUserInput,
+  isBareUserInput,
+  coerceBareUserInput,
 } from "./userInputTool";
+
+/** Two-strike tracker for bare `question`-only user_input calls (see the
+ * tool func): first strike → soft retry teaching the options shape; second
+ * strike for the same question → generic coercion fallback. Entries are
+ * pruned after 10 minutes. */
+const bareRetries = new Map<string, { count: number; ts: number }>();
 import type { ContinueConfig } from "core";
 import { buildMcpLangChainTools } from "./toolAdapter";
 
@@ -71,17 +79,45 @@ export function createDeepAgentTools(
     description: USER_INPUT_DESCRIPTION,
     schema: userInputSchema,
     func: async (input: z.infer<typeof userInputSchema>) => {
-      // Coerce a bare multi-question `question` into a renderable card, and
-      // return a soft ToolMessage on truly malformed input instead of throwing
-      // (a throw here used to surface as "DeepAgent interrupted").
-      const normalized = normalizeUserInput(input);
-      if (!normalized) return USER_INPUT_MALFORMED_MESSAGE;
+      // Bare `question`-only calls (no options/questions — a Qwen3-Coder quirk)
+      // get a soft retry that teaches the exact shape, so the NEXT call carries
+      // REAL, decision-ready options. If the model sends the SAME bare
+      // question again (ignored the hint), fall back to the generic coercion
+      // so the user is never stuck on a loop. Malformed-but-empty input always
+      // returns the soft malformed message. Nothing here throws (a throw used
+      // to surface as "DeepAgent interrupted" and end the turn).
+      if (isBareUserInput(input)) {
+        const key = (input.question ?? "").trim().slice(0, 160);
+        const prev = bareRetries.get(key);
+        const now = Date.now();
+        // Prune stale entries (10 min) so the map cannot grow unbounded.
+        for (const [k, v] of bareRetries) {
+          if (now - v.ts > 600_000) bareRetries.delete(k);
+        }
+        const fresh = prev && now - prev.ts <= 600_000;
+        if (fresh) {
+          // Second strike for the same bare question: the model ignored the
+          // hint — fall back to the generic coercion instead of looping.
+          const coerced = coerceBareUserInput(input);
+          if (coerced) {
+            const answer = await requestUserInput(
+              coerced,
+              options.sessionId,
+              getActiveTurnAbort(),
+            );
+            return formatUserInputResult(coerced, answer);
+          }
+          return USER_INPUT_MALFORMED_MESSAGE;
+        }
+        bareRetries.set(key, { count: (prev?.count ?? 0) + 1, ts: now });
+        return USER_INPUT_OPTIONS_REQUIRED_MESSAGE;
+      }
       const answer = await requestUserInput(
-        normalized,
+        input,
         options.sessionId,
         getActiveTurnAbort(),
       );
-      return formatUserInputResult(normalized, answer);
+      return formatUserInputResult(input, answer);
     },
   });
 

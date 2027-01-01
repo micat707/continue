@@ -132,6 +132,10 @@ export function History() {
 
             // actual update + refresh
             await ideMessenger.request("history/clear", undefined);
+            // Kiro wipes every deleted session's artifacts with the sessions.
+            await ideMessenger
+              .request("artifactClearSession", {})
+              .catch(() => {});
             void dispatch(refreshSessionMetadata({}));
 
             // start a new session

@@ -694,6 +694,55 @@ export const sessionSlice = createSlice({
             continue;
           }
 
+          // DeepAgent toolCallUpdate (Kiro toolCallUpdate semantics): a
+          // deepagent- toolCall id that ALREADY exists in history must update
+          // that card in place — never duplicate it. Used by the subagent
+          // producer to retro-tag the eager user_input card with
+          // `_meta.kiro.agentSubtaskId`, moving the open question INSIDE its
+          // Sub-agent card while the user is still answering it. The existing
+          // card may live in an older history item, so match by id across the
+          // whole history (streamUpdate's per-item delta path can't see it).
+          if (
+            message.role === "assistant" &&
+            message.toolCalls?.length &&
+            (message as any).metadata?.deepAgentToolCall
+          ) {
+            const inPlace = message.toolCalls.every(
+              (tc) =>
+                typeof tc.id === "string" &&
+                tc.id.startsWith("deepagent-") &&
+                !!findToolCallById(state.history, tc.id),
+            );
+            if (inPlace) {
+              for (const tc of message.toolCalls) {
+                const existing = findToolCallById(state.history, tc.id!);
+                if (tc._meta) {
+                  // Shallow-merge the kiro tags: adding agentSubtaskId to a
+                  // HITL pre-card must keep its pendingApproval flag (Kiro's
+                  // pending card stays yellow while nested in the subtask).
+                  const merged = {
+                    ...existing!._meta,
+                    ...tc._meta,
+                    kiro: {
+                      ...existing!._meta?.kiro,
+                      ...tc._meta?.kiro,
+                    },
+                  };
+                  existing!._meta = merged;
+                  existing!.toolCall._meta = merged;
+                }
+                // IMPORTANT: never touch function.arguments here. The existing
+                // card's args are the AUTHORITATIVE display shape (the
+                // user_input eager card carries the NORMALIZED multi-question
+                // input; a HITL pre-card carries the raw interrupt args). The
+                // retro-tag event deliberately omits arguments — re-adding the
+                // raw model args here regressed normalized question cards to
+                // their blank single-question form.
+              }
+              continue;
+            }
+          }
+
           // OpenAI-compatible models in agent mode sometimes send
           // all of their data in one message, so we handle that case early.
           if (messageContent && message.role !== "tool") {

@@ -223,24 +223,32 @@ export function setUserInputProtocol(p: VsCodeWebviewProtocol): void {
 }
 
 /**
- * Some models (notably Qwen3-Coder) call user_input with only a long
- * `question` containing several `？` items and no `options`/`questions`.
- * The interactive card cannot render that shape. Rather than throwing (which
- * escalates to a "DeepAgent interrupted" message and ends the turn), coerce it
- * into a multi-question card with generic answers so the user can reply.
- * Returns null only when there is genuinely nothing to ask.
+ * A bare call: `question` text present but NEITHER `questions` nor `options`.
+ * The interactive card needs choices; Kiro's models always send options, so
+ * these get a soft retry asking the model for CONCRETE choices.
  */
-export function normalizeUserInput(
+export function isBareUserInput(
   input: z.infer<typeof userInputSchema>,
-): z.infer<typeof userInputSchema> | null {
+): boolean {
   const hasQuestions =
     Array.isArray(input.questions) && input.questions.length > 0;
-  if (hasQuestions || input.options?.length) return input;
+  if (hasQuestions || input.options?.length) return false;
+  return !!(input.question ?? "").trim();
+}
 
+/**
+ * LAST-RESORT coercion for a bare question (used only when the model ignored
+ * the retry hint — see isBareUserInput). Splits a numbered / newline /
+ * full-width-？ list into individual questions with generic answer options.
+ * The generic options carry no real recommendations, which is why this is a
+ * fallback and not the primary behavior.
+ */
+export function coerceBareUserInput(
+  input: z.infer<typeof userInputSchema>,
+): z.infer<typeof userInputSchema> | null {
   const raw = (input.question ?? "").trim();
   if (!raw) return null;
 
-  // Split a numbered / newline / full-width-？ list into individual questions.
   const parts = raw
     .split(/\n+|(?<=[？?])\s*(?=\d+[.、)])/)
     .map((s) =>
@@ -266,6 +274,20 @@ export function normalizeUserInput(
     metadata: input.metadata,
   };
 }
+
+/**
+ * Soft error (returned as a ToolMessage, never thrown) for a bare question
+ * call: teaches the model the exact shape so the RETRY carries real,
+ * decision-ready options instead of the generic placeholders.
+ */
+export const USER_INPUT_OPTIONS_REQUIRED_MESSAGE =
+  "user_input was called with a bare `question` but NO `options`/`questions`, " +
+  "so the interactive card has no real answer choices to show. Call user_input " +
+  "AGAIN with the same question plus 2-5 CONCRETE options derived from it, e.g. " +
+  '{"question": "**技术栈偏好?**", "options": ["Electron 跨平台", "Tauri 轻量", "原生 Win32"]}. ' +
+  "Options must be real, decision-ready choices — never generic placeholders. " +
+  "For several questions use the `questions` array instead: " +
+  '[{"question": "**...**", "options": ["A", "B"]}, ...].';
 
 /** Soft error text (returned as a ToolMessage, never thrown) for a malformed
  * call that could not be normalized — lets the model retry without aborting. */

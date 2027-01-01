@@ -267,15 +267,25 @@ const getCommandsMap: (
   core,
   editDecorationManager,
 ) => {
+  // Active workspace (URI form is fine: core/util/paths normalizes both) —
+  // artifacts/snapshots derive their session folder from it when needed.
+  const activeWorkspaceDir =
+    vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? "";
   // Artifact bridge/store are not needed for startup: load them in background.
   void import("./deepagents/artifactBridge").then(({ setArtifactPusher }) => {
     setArtifactPusher((payload) => {
       void sidebar.webviewProtocol.send("artifactPush", payload);
     });
   });
+  // Artifacts live in `~/.king/sessions/<workspaceHash>/sess_<id>/artifacts`
+  // (sibling of `snapshots/`), so `history.delete` / `clearAll` clean them up.
   void import("./deepagents/artifactStore").then(
-    ({ setArtifactStoreRoot, startArtifactWatcher, onArtifactsChanged }) => {
-      setArtifactStoreRoot(extensionContext.globalStorageUri.fsPath);
+    ({
+      setArtifactStoreWorkspace,
+      startArtifactWatcher,
+      onArtifactsChanged,
+    }) => {
+      setArtifactStoreWorkspace(activeWorkspaceDir);
       startArtifactWatcher(extensionContext.subscriptions);
       onArtifactsChanged((sessionId, artifacts) => {
         void sidebar.webviewProtocol.send("artifactPushBulk", {
@@ -288,8 +298,6 @@ const getCommandsMap: (
   // Persist per-session changed-file snapshots under
   // `~/.king/sessions/<workspaceHash>/sess_<id>/snapshots` so "本次文件修改汇总"
   // and diff tabs survive extension-host restarts.
-  const activeWorkspaceDir =
-    vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? "";
   void import("./deepagents/DeepAgentLLM").then(({ setChangedFilesRoot }) => {
     setChangedFilesRoot(
       extensionContext.globalStorageUri.fsPath,

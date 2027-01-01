@@ -1,55 +1,80 @@
 /**
- * Kiro-aligned disk-backed artifact store.
+ * Disk-backed artifact store (Kiro's artifact-store semantics on our unified
+ * per-session storage layout).
  *
- * Mirrors extension.js artifact-store module (@10740339-10746965):
- *  - root = globalStorageUri/artifacts (set via setArtifactStoreRoot)
- *  - per-session dir `<sanitized-session>-<sha256(session).slice(0,8)>`
+ * Adapted from extension.js artifact-store module (@10740339-10746965) onto
+ * Continue's session folder, so one session = one folder:
+ *
+ *   ~/.king/sessions/<workspaceHash>/sess_<id>/messages.jsonl
+ *   ~/.king/sessions/<workspaceHash>/sess_<id>/changedFiles.json
+ *   ~/.king/sessions/<workspaceHash>/sess_<id>/snapshots/
+ *   ~/.king/sessions/<workspaceHash>/sess_<id>/artifacts/manifest.json
+ *   ~/.king/sessions/<workspaceHash>/sess_<id>/artifacts/<uuid>.<ext>
+ *
  *  - manifest.json is the source of truth; payload files live beside it
  *  - readManifest validates every entry's file exists (drops stale entries)
  *  - per-session in-memory lock serializes manifest writes
- *  - optional watcher on manifest.json files for multi-window sync
+ *  - watcher on `artifacts/manifest.json` under the sessions root for
+ *    multi-window sync
+ *  - `history.delete` / `clearAll` remove the whole session folder, so
+ *    artifacts are cleaned up with the session automatically
  */
 
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as crypto from "crypto";
+
+import {
+  findSessionFolderPath,
+  getSessionDirName,
+  getSessionsFolderPath,
+  getWorkspaceSessionsFolderPath,
+} from "core/util/paths";
+
 import type { ArtifactPayload } from "./kiroExtraTools";
 
 type ArtifactRecord = ArtifactPayload & { path: string };
 
-let storeRoot: string | undefined;
+let workspaceDirectory = "";
 const locks = new Map<string, Promise<unknown>>();
-const knownSessions = new Set<string>();
+/** Last announced artifact ids per session (Kiro's ijt); drives reconcile/dedupe. */
+const knownIds = new Map<string, Set<string>>();
 type ChangeListener = (sessionId: string, artifacts: ArtifactPayload[]) => void;
 const listeners = new Set<ChangeListener>();
 
-export function setArtifactStoreRoot(globalStoragePath: string): void {
-  storeRoot = path.join(globalStoragePath, "artifacts");
-  void fs.mkdir(storeRoot, { recursive: true }).catch(() => {});
+/**
+ * Remember the active workspace (URI or bare path) so artifacts can be placed
+ * in the session folder even before it exists on disk (mirrors
+ * `setChangedFilesStoreRoot`'s workspace fallback).
+ */
+export function setArtifactStoreWorkspace(workspaceDir = ""): void {
+  workspaceDirectory = workspaceDir;
 }
 
-function requireRoot(): string {
-  if (!storeRoot) throw new Error("Artifact store is not initialized.");
-  return storeRoot;
+/** Session folder on disk, or the folder the session will live in under the
+ *  active workspace. Never creates directories (writers mkdir on demand). */
+function sessionFolderFor(sessionId: string): string {
+  return (
+    findSessionFolderPath(sessionId) ??
+    path.join(
+      getWorkspaceSessionsFolderPath(workspaceDirectory),
+      getSessionDirName(sessionId),
+    )
+  );
 }
 
+/** `<sessionFolder>/artifacts` — sibling of `<sessionFolder>/snapshots`. */
 export function sessionDir(sessionId: string): string {
   if (!sessionId) throw new Error("Invalid session id: (empty)");
-  const sanitized = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const hash = crypto
-    .createHash("sha256")
-    .update(sessionId)
-    .digest("hex")
-    .slice(0, 8);
-  return path.join(requireRoot(), `${sanitized}-${hash}`);
+  return path.join(sessionFolderFor(sessionId), "artifacts");
 }
 
 function manifestPath(sessionId: string): string {
   return path.join(sessionDir(sessionId), "manifest.json");
 }
 
-function isUnderStore(filePath: string): boolean {
-  const rel = path.relative(requireRoot(), filePath);
+function isUnderSessionArtifacts(sessionId: string, filePath: string): boolean {
+  const rel = path.relative(sessionDir(sessionId), filePath);
   return (
     !path.isAbsolute(rel) &&
     !rel.split(path.sep).includes("..") &&
@@ -90,6 +115,7 @@ function isRecord(v: unknown): v is ArtifactRecord {
   const o = v as any;
   return (
     typeof o.id === "string" &&
+    typeof o.sessionId === "string" &&
     typeof o.title === "string" &&
     typeof o.kind === "string" &&
     typeof o.path === "string"
@@ -111,7 +137,8 @@ async function readManifest(sessionId: string): Promise<ArtifactRecord[]> {
     const results = await Promise.all(
       valid.map(async (r) => ({
         r,
-        ok: isUnderStore(r.path) && (await exists(r.path)),
+        ok:
+          isUnderSessionArtifacts(sessionId, r.path) && (await exists(r.path)),
       })),
     );
     return results.filter((x) => x.ok).map((x) => x.r);
@@ -130,6 +157,11 @@ async function writeManifest(
     JSON.stringify(records, null, 2),
     "utf8",
   );
+}
+
+/** Announce the session's full artifact list to listeners (Kiro's YKe). */
+function announce(sessionId: string, records: ArtifactRecord[]): void {
+  knownIds.set(sessionId, new Set(records.map((r) => r.id)));
   notify(sessionId, records.map(toPayload));
 }
 
@@ -143,15 +175,17 @@ function notify(sessionId: string, artifacts: ArtifactPayload[]): void {
   }
 }
 
-/** Watch manifest.json files for changes made by other windows/processes. */
+/** Watch `sess_<id>/artifacts/manifest.json` for changes made by other windows/processes. */
 export function startArtifactWatcher(subscriptions: {
   push(x: unknown): void;
 }): void {
-  if (!storeRoot) return;
   // Lazy require to avoid a static vscode import in tests/core.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const vscode = require("vscode") as typeof import("vscode");
-  const pattern = new vscode.RelativePattern(storeRoot, "*/manifest.json");
+  const pattern = new vscode.RelativePattern(
+    getSessionsFolderPath(),
+    "**/artifacts/manifest.json",
+  );
   const watcher = vscode.workspace.createFileSystemWatcher(
     pattern,
     false,
@@ -160,21 +194,46 @@ export function startArtifactWatcher(subscriptions: {
   );
   subscriptions.push(watcher);
   const onChange = async (uri: import("vscode").Uri) => {
-    const dirName = path.basename(path.dirname(uri.fsPath));
+    // `<sessionsRoot>/<workspaceHash>/sess_<id>/artifacts/manifest.json`
+    const sessFolderName = path.basename(
+      path.dirname(path.dirname(uri.fsPath)),
+    );
     let sid: string | undefined;
-    for (const s of knownSessions) {
-      if (path.basename(sessionDir(s)) === dirName) {
-        sid = s;
-        break;
+    // Kiro's sessionIdForManifest: manifest entries carry sessionId; only an
+    // empty manifest falls back to reverse-matching the session folder name.
+    try {
+      const raw = await fs.readFile(uri.fsPath, "utf8");
+      const arr = JSON.parse(raw);
+      const entries = Array.isArray(arr) ? arr.filter(isRecord) : [];
+      if (entries.length > 0 && typeof entries[0].sessionId === "string") {
+        sid = entries[0].sessionId;
+      }
+    } catch {
+      return;
+    }
+    if (!sid) {
+      for (const s of knownIds.keys()) {
+        if (getSessionDirName(s) === sessFolderName) {
+          sid = s;
+          break;
+        }
       }
     }
-    if (sid) {
-      const records = await readManifest(sid);
-      notify(sid, records.map(toPayload));
-    }
+    if (sid) await reconcile(sid);
   };
   watcher.onDidCreate((u) => void onChange(u));
   watcher.onDidChange((u) => void onChange(u));
+}
+
+/** Only announce when the manifest gained or lost ids (Kiro's pMs). */
+async function reconcile(sessionId: string): Promise<void> {
+  const records = await readManifest(sessionId);
+  const prev = knownIds.get(sessionId) ?? new Set<string>();
+  const nextIds = new Set(records.map((r) => r.id));
+  const added = records.some((r) => !prev.has(r.id));
+  const removed = [...prev].some((id) => !nextIds.has(id));
+  if (!added && !removed) return;
+  announce(sessionId, records);
 }
 
 export function onArtifactsChanged(listener: ChangeListener): () => void {
@@ -242,7 +301,7 @@ export async function createArtifact(input: {
     const records = await readManifest(input.sessionId);
     records.push({ ...payload, path: filePath });
     await writeManifest(input.sessionId, records);
-    knownSessions.add(input.sessionId);
+    announce(input.sessionId, records);
     return payload;
   });
 }
@@ -252,7 +311,6 @@ export async function listArtifacts(
   sessionId?: string,
 ): Promise<ArtifactPayload[]> {
   if (!sessionId) return [];
-  knownSessions.add(sessionId);
   const records = await readManifest(sessionId);
   return records.map(toPayload);
 }
@@ -266,27 +324,79 @@ export async function deleteArtifact(
   return withLock(sessionId, async () => {
     const records = await readManifest(sessionId);
     const found = records.find((r) => r.id === id);
-    if (!found) return false;
+    if (!found) {
+      // Kiro still announces the unchanged list (and reports false) so the
+      // GUI converges to disk truth when its copy was stale.
+      announce(sessionId, records);
+      return false;
+    }
     const remaining = records.filter((r) => r.id !== id);
     await writeManifest(sessionId, remaining);
     try {
-      if (isUnderStore(found.path)) await fs.unlink(found.path);
+      if (isUnderSessionArtifacts(sessionId, found.path)) {
+        await fs.unlink(found.path);
+      }
     } catch {
       /* best effort */
     }
+    announce(sessionId, remaining);
     return true;
   });
 }
 
-/** Delete a whole session's artifacts. */
+/** Delete a whole session's artifacts (Kiro's deleteSessionArtifacts). */
 export async function deleteSessionArtifacts(sessionId: string): Promise<void> {
-  await withLock(sessionId, async () => {
+  knownIds.delete(sessionId);
+  const removed = await withLock(sessionId, async () => {
     try {
       await fs.rm(sessionDir(sessionId), { recursive: true, force: true });
+      return true;
     } catch {
-      /* ignore */
+      return false;
     }
   });
-  knownSessions.delete(sessionId);
-  notify(sessionId, []);
+  if (removed) notify(sessionId, []);
+}
+
+/** Delete artifacts for every session (used by "clear all history"). */
+export async function deleteAllSessionArtifacts(): Promise<void> {
+  const sessions = Array.from(knownIds.keys());
+  knownIds.clear();
+  try {
+    // Sessions live at `<sessions>/<workspaceHash>/sess_<id>`; drop only each
+    // session's `artifacts/` sibling (messages/snapshots stay untouched).
+    const sessionsRoot = getSessionsFolderPath();
+    const workspaceDirs = await fs.readdir(sessionsRoot, {
+      withFileTypes: true,
+    });
+    await Promise.all(
+      workspaceDirs
+        .filter((ws) => ws.isDirectory())
+        .map(async (ws) => {
+          try {
+            const wsDir = path.join(sessionsRoot, ws.name);
+            const sessionDirs = await fs.readdir(wsDir, {
+              withFileTypes: true,
+            });
+            await Promise.all(
+              sessionDirs
+                .filter((s) => s.isDirectory() && s.name.startsWith("sess_"))
+                .map((s) =>
+                  fs
+                    .rm(path.join(wsDir, s.name, "artifacts"), {
+                      recursive: true,
+                      force: true,
+                    })
+                    .catch(() => {}),
+                ),
+            );
+          } catch {
+            /* ignore unreadable workspace bucket */
+          }
+        }),
+    );
+  } catch {
+    /* sessions root may not exist yet */
+  }
+  for (const s of sessions) notify(s, []);
 }

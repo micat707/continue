@@ -654,23 +654,10 @@
   font-size: var(--vscode-font-size, 13px);
 }
 
-/* Kiro: the approval card slides up from below (translateY(100%) -> 0) with a
-   fade, .2s ease-in. Only transform/opacity are animated — compositor-only,
-   so the layout is already final when the animation starts: no reflow, no
-   jitter. Mirrors kiro-ui-agent-chat's @starting-style rule exactly. */
-.agent-interaction-panel {
-  transform: translateY(0);
-  opacity: 1;
-  transition:
-    transform 0.2s ease-in,
-    opacity 0.2s ease-in;
-}
-@starting-style {
-  .agent-interaction-panel {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-}
+/* NOTE: Kiro's original slide-up entrance animation for this panel
+   (translateY(100%) -> 0 + fade via transition/@starting-style) was removed
+   on purpose — the user wants approval/question cards to appear INSTANTLY,
+   no slide-in. Re-add only if that preference changes. */
 
 .agent-interaction-panel[data-variant="call-to-action"] {
   --agent-interaction-panel-border: var(--vscode-focusBorder, #9e61ff);

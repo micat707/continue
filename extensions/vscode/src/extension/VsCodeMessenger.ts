@@ -36,7 +36,12 @@ import {
   setUserInputProtocol,
 } from "../deepagents/userInputTool";
 import { setExecuteProgressProtocol } from "../deepagents/executeProgressBridge";
-import { listArtifacts, deleteArtifact } from "../deepagents/artifactStore";
+import {
+  listArtifacts,
+  deleteArtifact,
+  deleteSessionArtifacts,
+  deleteAllSessionArtifacts,
+} from "../deepagents/artifactStore";
 import { fullScreenGuiBridge } from "../fullScreenGuiBridge";
 import { setSyncedToolSettings } from "../deepagents/toolPolicyBridge";
 import { bootPerf } from "../util/bootPerf";
@@ -799,7 +804,15 @@ export class VsCodeMessenger {
       return await listArtifacts(msg.data.sessionId);
     });
     this.onWebviewOrCore("artifactDelete", async (msg) => {
-      await deleteArtifact(msg.data.id, msg.data.sessionId);
+      return await deleteArtifact(msg.data.id, msg.data.sessionId);
+    });
+    this.onWebviewOrCore("artifactClearSession", async (msg) => {
+      const sessionId = msg.data?.sessionId;
+      if (sessionId) {
+        await deleteSessionArtifacts(sessionId);
+      } else {
+        await deleteAllSessionArtifacts();
+      }
     });
 
     this.onWebviewOrCore("micatGetPaths", async () => {

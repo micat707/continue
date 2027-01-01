@@ -87,7 +87,10 @@ export function ArtifactPanel() {
     void ideMessenger
       .request("artifactDelete", { id, sessionId })
       .then((res) => {
-        if (res.status === "success") dispatch(removeArtifact(id));
+        // Kiro's dismissArtifact returns a boolean; only drop locally when the
+        // store actually removed it (a push announces the true list either way).
+        if (res.status === "success" && res.content)
+          dispatch(removeArtifact(id));
       })
       .catch(() => {});
   };

@@ -288,10 +288,11 @@ export class ContinueLLMAdapter extends BaseChatModel {
   /**
    * Dump a model request/response as the exact JSON wire shape
    * (`{ model, messages, tools, ... }` / `{ content, toolCalls, ... }`) to
-   * `<workspace>/tmp/llm.log` so the user can inspect what is actually sent to
-   * / returned from the model — and decide what to trim to save tokens. Called
-   * once per model invocation (an agent turn makes several), so the file shows
-   * the request that carries each tool result too. Never let logging break a call.
+   * `~/${BRAND_DIR_NAME}/logs/llm.log` (user-level, unified across workspaces)
+   * so the user can inspect what is actually sent to / returned from the model
+   * — and decide what to trim to save tokens. Called once per model invocation
+   * (an agent turn makes several), so the file shows the request that carries
+   * each tool result too. Never let logging break a call.
    */
   private logApiJson(section: string, obj: unknown): void {
     try {

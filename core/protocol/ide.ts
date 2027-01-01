@@ -58,8 +58,10 @@ export type ToIdeFromWebviewOrCoreProtocol = {
       createdAt: string;
     }>,
   ];
-  /** Dismiss (delete) an artifact from the store. */
-  artifactDelete: [{ id: string; sessionId?: string }, void];
+  /** Dismiss (delete) an artifact from the store; mirrors Kiro's dismissArtifact boolean. */
+  artifactDelete: [{ id: string; sessionId?: string }, boolean];
+  /** Clean up a deleted session's artifact store (all sessions when omitted). */
+  artifactClearSession: [{ sessionId?: string }, void];
   // MicatCode: the GUI (webview) has no Node access, so the extension host
   // resolves the environment for us (Kiro-style context blocks).
   micatGetPaths: [

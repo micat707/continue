@@ -931,12 +931,24 @@ function offloadIfLarge(
 
 // ---------------------------------------------------------------------------
 // LLM I/O logging (debug aid). Appends every prompt we SEND to the model and
-// every message bundle the agent RETURNS to `<workspace>/tmp/llm.log`, so the
-// user can inspect whether large content (command output, file dumps, …) can be
-// trimmed to save tokens. Gated by the `continue.deepAgent.llmLogEnabled`
+// every message bundle the agent RETURNS to `~/${BRAND_DIR_NAME}/logs/llm.log`,
+// so the user can inspect whether large content (command output, file dumps, …)
+// can be trimmed to save tokens. Gated by the `continue.deepAgent.llmLogEnabled`
 // setting (default on). Messages are dumped as role + text (not raw LangChain
 // objects) to avoid circular-ref / junk serialization.
+//
+// Location: the USER-level brand dir (not the workspace tmp) — one unified log
+// across all projects, and immune to read-only/overridden workspaces (the old
+// `<workspace>/tmp/llm.log` failed with EPERM in the dev instance). Each entry
+// header carries the workspace root + session id so entries stay attributable;
+// the file rotates at 20 MB to keep browsing tractable.
 // ---------------------------------------------------------------------------
+const LLM_LOG_MAX_BYTES = 20 * 1024 * 1024;
+
+export function getLlmLogPath(): string {
+  return path.join(os.homedir(), BRAND_DIR_NAME, "logs", "llm.log");
+}
+
 export function logLlmIo(
   section: string,
   content: string,
@@ -948,24 +960,32 @@ export function logLlmIo(
       .getConfiguration("continue")
       .get<boolean>("deepAgent.llmLogEnabled", true);
     if (!enabled) return;
-    // Resolve the workspace root for the file. Prefer the agent's actual
-    // operating root (rootOverride), then the first mounted workspace folder,
-    // then the extension's cwd as a last resort — so the log lands inside the
-    // project the user is actually working on, not some unrelated directory.
+    const p = getLlmLogPath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    // Rotation: when the log grows past the cap, shift it to `llm.log.1`
+    // (overwriting the previous shift) instead of appending forever.
+    try {
+      if (fs.statSync(p).size > LLM_LOG_MAX_BYTES) {
+        fs.renameSync(p, p + ".1");
+      }
+    } catch {
+      /* missing file / concurrent rename — just append below */
+    }
+    const ts = new Date().toISOString();
+    // Which workspace this turn operated on (the log is now global, so the
+    // header must carry the context the old per-workspace file implied).
     const layout = getWorkspaceLayout(rootOverride);
-    const root =
+    const ws =
       rootOverride ||
       layout.mounts[0]?.realPath ||
       vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ||
-      process.cwd();
-    const p = path.join(root, "tmp", "llm.log");
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    const ts = new Date().toISOString();
+      "?";
     // `sid` is the chat-session id (one per DeepAgent panel). The log viewer
     // groups entries by it so a long llm.log can be browsed per conversation.
     const header =
       `\n\n========== ${section} @ ${ts}` +
       (sessionId ? ` [sid=${sessionId}]` : ``) +
+      ` [ws=${ws}]` +
       ` (chars=${content.length}, ~tokens≈${Math.round(content.length / 3.5)}) ` +
       `==========\n`;
     fs.appendFileSync(p, header + content + "\n", "utf8");
