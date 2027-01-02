@@ -132,7 +132,7 @@ export function SessionListPanel({ onClose }: SessionListPanelProps) {
   const renderRow = (session: SessionRow) => (
     <li key={session.sessionId}>
       <div
-        className={`kiro-session-list-row${
+        className={`kiro-session-list-row ${
           session.sessionId === activeSessionId ? "active" : ""
         }`}
         onClick={() => openSession(session)}

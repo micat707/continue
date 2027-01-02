@@ -34,6 +34,18 @@
   );
   --radius-md: 6px; /* Kiro: --radius-md = 6px (code block body radius) */
   --radius-xl: 12px; /* Kiro: --radius-xl = 12px (outer block radius) */
+  /* Kiro design tokens, verbatim. Declared globally (they used to live only
+     on .agent-interaction-panel, so components OUTSIDE that container — e.g.
+     the checkpoint bar in the message stream — fell back to gap: normal and
+     full-size fonts). */
+  --radius-sm: 4px;
+  --spacing-xxs: 2px;
+  --spacing-xs: 4px;
+  --spacing-sm: 6px;
+  --spacing-md: 8px;
+  --spacing-lg: 12px;
+  --text-xs: calc(var(--vscode-font-size, 13px) - 1px);
+  --text-sm: var(--vscode-font-size, 13px);
 
   /* Shared 1px frame used by every outlined surface in the chat — the markdown
      code block, the composer input box, the approval card and the session
@@ -1635,6 +1647,291 @@
   opacity: 0.85;
 }
 
+/* ---- Kiro copy-message button group (D7, verbatim from 9223 live/style.css) ---- */
+.kiro-turn-usage-summary-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-lg);
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+}
+.kiro-turn-usage-summary-item {
+  white-space: nowrap;
+}
+.kiro-message-footer.kiro-turn-usage-summary {
+  gap: 0;
+  padding-block: var(--spacing-xs);
+  font-size: var(--vscode-font-size, 13px);
+}
+.kiro-copy-message-button {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+}
+.kiro-copy-message-button .kiro-button.kiro-icon-button {
+  padding: 4px;
+  width: 19px;
+  height: 19px;
+}
+.kiro-copy-message-button .kiro-icon.codicon[class*="codicon-"] {
+  --icon-font-size: 11px;
+  /* Undo `.kiro-chat-scroll .thread-message .codicon` accent tint: Kiro's
+     copy-button glyphs inherit the tertiary button's descriptionForeground. */
+  color: inherit;
+}
+.kiro-copy-more-options {
+  position: relative;
+}
+.kiro-copy-message-menu {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: var(--spacing-xxs);
+  background: var(--vscode-editorWidget-background, #28242e);
+  border: 1px solid var(--vscode-editorWidget-border, transparent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+  z-index: 100;
+  padding: var(--spacing-xxs);
+}
+.kiro-copy-message-option {
+  display: block;
+  width: 100%;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: transparent;
+  border: none;
+  color: var(--vscode-descriptionForeground, #c1bec6);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-md, var(--vscode-font-size, 13px));
+  line-height: 1.4;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+.kiro-copy-message-option:hover:not(:disabled) {
+  background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.1));
+}
+.kiro-copy-message-option:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---- Kiro context usage indicator (C6, verbatim from 9223/style.css) ---- */
+.context-usage-indicator-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.context-usage-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: var(--spacing-xs);
+  cursor: default;
+  opacity: 0.8;
+  transition: opacity 0.2s ease;
+}
+.context-usage-indicator:hover {
+  opacity: 1;
+}
+.context-usage-indicator-svg {
+  transform: rotate(-90deg);
+  width: var(--text-md, var(--vscode-font-size, 13px));
+  height: var(--text-md, var(--vscode-font-size, 13px));
+}
+.context-usage-indicator-track {
+  fill: none;
+  stroke: var(--vscode-descriptionForeground);
+  stroke-width: 2;
+  opacity: 0.7;
+}
+.context-usage-indicator-progress {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition:
+    stroke-dashoffset 0.2s ease,
+    stroke 0.2s ease;
+}
+.context-usage-indicator[data-health-tier="normal"]
+  .context-usage-indicator-progress {
+  stroke: var(--vscode-agentAcceptedIcon-foreground, rgba(128, 255, 181, 0.75));
+}
+.context-usage-indicator[data-health-tier="warning"]
+  .context-usage-indicator-progress {
+  stroke: var(
+    --vscode-agentInputNeededIcon-foreground,
+    rgba(255, 204, 0, 0.75)
+  );
+}
+.context-usage-indicator[data-health-tier="critical"]
+  .context-usage-indicator-progress {
+  stroke: var(--vscode-agentErrorIcon-foreground, rgba(255, 128, 128, 0.75));
+}
+.context-usage-indicator-empty {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* ---- Kiro model selector popup (C4, 9223 live DOM/CSS) ----
+ * Kiro resolves --text-sm to 11px in the input row; our global --text-sm is
+ * 13px, so the trigger/title/search/option text uses 11px verbatim. */
+.model-selector-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs, 2px);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: var(--radius-md, 6px);
+  padding: var(--spacing-xs, 4px);
+  background-color: var(--vscode-button-tertiaryBackground, transparent);
+  color: inherit;
+  font-size: 11px;
+  line-height: 17px;
+  cursor: pointer;
+  outline: none;
+  min-width: 0;
+  max-width: 180px;
+  box-sizing: border-box;
+  transition: background-color 0.2s ease;
+}
+.model-selector-trigger:hover:not(:disabled) {
+  background-color: var(
+    --vscode-button-tertiaryHoverBackground,
+    var(--vscode-list-hoverBackground)
+  );
+}
+.model-selector-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-input-popup-menu.kiro-model-selector-popup {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 420px;
+  min-width: 420px;
+  max-width: 420px;
+  background-color: var(--vscode-dropdown-background, rgb(40, 36, 46));
+  /* headlessui puts border/radius inline; override to match Kiro's 6px/rgb(74,70,79) */
+  border: 1px solid rgb(74, 70, 79) !important;
+  border-radius: 6px !important;
+  z-index: 200000;
+}
+.kiro-model-panel-body {
+  display: flex;
+  flex-direction: column;
+  height: 390px;
+  min-width: 0;
+  min-height: 0;
+}
+.kiro-model-panel-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md, 8px);
+  padding: var(--spacing-xs, 4px) var(--spacing-md, 8px);
+  flex: 0 0 auto;
+  height: 30px;
+  box-sizing: border-box;
+}
+.kiro-model-panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.kiro-model-panel-header .kiro-model-selector-search {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--spacing-xs, 4px) var(--spacing-sm, 6px);
+  background-color: var(--vscode-input-background, rgb(40, 36, 46));
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  outline: 1px solid
+    var(--vscode-input-border, var(--color-border-primary, rgb(74, 70, 79)));
+  outline-offset: -1px;
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  font-size: 11px;
+  line-height: 1.2;
+}
+.kiro-model-panel-header .kiro-model-selector-search:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.kiro-model-panel-header .kiro-model-selector-search::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+.kiro-model-selector-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: scroll;
+  scrollbar-width: auto;
+}
+.kiro-model-panel-option {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs, 4px);
+  padding: var(--spacing-xs, 4px) var(--spacing-md, 8px);
+  min-height: 40px;
+  box-sizing: border-box;
+  color: var(--vscode-dropdown-foreground);
+  font-size: 11px;
+}
+.kiro-model-panel-option[data-selected="true"] {
+  background-color: var(
+    --vscode-list-activeSelectionBackground,
+    rgb(53, 47, 61)
+  );
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.kiro-model-panel-option-check {
+  width: 13px;
+  flex-shrink: 0;
+  color: var(--vscode-textLink-foreground);
+}
+.chat-input-popup-option-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.kiro-model-panel-option-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xxs, 2px);
+  min-width: 0;
+}
+.chat-input-popup-option-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xxs, 2px);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kiro-model-panel-settings {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kiro-model-panel-settings-note {
+  margin: 0;
+  padding: var(--spacing-sm, 6px) var(--spacing-md, 8px);
+  border-top: 1px solid var(--vscode-dropdown-border);
+  font-size: 11px;
+  color: var(--color-text-secondary, var(--vscode-descriptionForeground));
+}
+
 /* Mirror Kiro's media guard: nothing inside the chat column may exceed the
    gutter container's width, so wide images/code/pre never overflow sideways. */
 .kiro-chat-scroll img,
@@ -2138,6 +2435,191 @@
   .thinking-text[data-is-thinking="true"]::after {
     animation: none;
   }
+}
+
+/* ===========================================================================
+   Checkpoint bar — verbatim Kiro (style.css + CDP live): one bar at the top
+   of EVERY user message (Kiro takes a checkpoint each time a prompt is sent).
+   Left = label (location icon + "Checkpoint", 60% opacity), middle = dashed
+   rule, right = small tertiary "Restore" button. Hovering the bar turns the
+   button into link color. Restore reverts every changed-file layer from that
+   message's turn id onward (backend: clearSessionChangedFilesFromTurn).
+   =========================================================================== */
+.kiro-checkpoint-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  width: 100%;
+  position: relative;
+  margin-bottom: var(--spacing-sm);
+}
+.kiro-checkpoint-bar-label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+  opacity: 0.6;
+  font-size: var(--text-xs);
+  color: var(--vscode-foreground);
+}
+.kiro-checkpoint-bar-line {
+  flex: 1;
+  border-top: 1px dashed var(--vscode-widget-border);
+}
+.kiro-checkpoint-bar-restore {
+  flex-shrink: 0;
+}
+.kiro-checkpoint-bar:hover .kiro-button:not([disabled]) {
+  color: var(--vscode-textLink-foreground);
+}
+
+/* ===========================================================================
+   Stop-confirm dialog — verbatim Kiro (ConfirmStopDialog, native <dialog>):
+   max 60ch, widget border/background, title 600 weight, muted body text,
+   right-aligned actions; the confirm button is the error-statusbar colored
+   "danger" variant, the backdrop is 40% black.
+   =========================================================================== */
+.kiro-workflow-stop-dialog {
+  max-width: min(60ch, 90vw);
+  margin: auto;
+  padding: var(--spacing-md);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius-md);
+  background-color: var(--vscode-editorWidget-background);
+  color: var(--vscode-foreground, #ffffff);
+}
+.kiro-workflow-stop-dialog-title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--text-md, 14px);
+  font-weight: 600;
+}
+.kiro-workflow-stop-dialog-body {
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--text-xs);
+  color: var(--vscode-descriptionForeground);
+}
+.kiro-workflow-stop-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+.kiro-workflow-stop-dialog-button {
+  flex-shrink: 0;
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: var(--radius-sm);
+  background-color: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.kiro-workflow-stop-dialog-button[data-variant="danger"] {
+  background-color: var(
+    --vscode-statusBarItem-errorBackground,
+    var(--vscode-button-secondaryBackground, transparent)
+  );
+  color: var(--vscode-statusBarItem-errorForeground);
+}
+.kiro-workflow-stop-dialog-button[data-variant="danger"]:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, currentColor 12%, transparent),
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+}
+.kiro-workflow-stop-dialog-button[data-variant="danger"]:hover:not(
+    :focus-visible
+  ) {
+  outline: 1px dashed var(--vscode-contrastActiveBorder, transparent);
+  outline-offset: -1px;
+}
+.kiro-workflow-stop-dialog::backdrop {
+  background-color: #0006;
+}
+
+/* ===========================================================================
+   Permission mode menu — Kiro chat-input bottom row: a quiet trigger showing
+   the current mode, popping the shared .chat-input-popup-menu (its base and
+   option styles are Kiro verbatim, see above). Two modes per the Kiro bundle
+   enum (Autopilot | Supervised): "Accept file changes" auto-approves file
+   edits, commands still follow rules; "Approve for me" (LLM trust classifier)
+   is intentionally omitted rather than faked.
+   =========================================================================== */
+.kiro-permission-mode {
+  position: relative;
+  display: inline-flex;
+}
+.kiro-permission-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.kiro-permission-mode-trigger:hover {
+  background-color: var(--vscode-list-hoverBackground);
+}
+.kiro-permission-mode-popup {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  animation: none;
+}
+.kiro-permission-mode-option {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+.kiro-permission-mode-option[data-active="true"] {
+  background-color: var(--vscode-list-activeSelectionBackground);
+}
+.kiro-permission-mode-option-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kiro-permission-mode-option-name {
+  font-weight: 600;
+}
+.kiro-permission-mode-option-description {
+  font-size: var(--text-xs);
+  color: var(--vscode-descriptionForeground);
+}
+.kiro-permission-mode-option-check {
+  flex-shrink: 0;
+  color: var(--vscode-textLink-foreground);
+}
+
+/* Shared chat-input popup (Kiro verbatim): dropdown-colored floating menu
+   used by the permission mode picker (and future input popups). */
+.chat-input-popup-menu {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+  background-color: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 -2px 8px var(--vscode-widget-shadow);
+  width: max-content;
+  min-width: 200px;
+  z-index: 1001;
+  outline: none;
+}
+.chat-input-popup-option {
+  padding: var(--spacing-xs) var(--spacing-md);
+  cursor: pointer;
+  color: var(--vscode-dropdown-foreground);
+  font-size: var(--text-sm);
+  outline: none;
+}
+.chat-input-popup-option:hover {
+  background-color: var(--vscode-list-hoverBackground);
 }
 
 /* The Lump strip above the input box keeps its side/top borders even when its
@@ -3287,11 +3769,48 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
  * .tab-bar-item is 35px tall; our Tab styled component was 25px. The 1px right
  * separator uses Kiro's tab border token (--vscode-tab-border); the panel
  * border token is transparent in most themes and would hide the separator. */
+/* Kiro `.tab-bar-item` (9223 live + style.css): 35px tall, 120..180px wide,
+ * gap 4px / padding-inline 4px, inactiveForeground + inactiveBackground,
+ * 1px right separator and active 1px top accent line. */
 .kiro-tab-scroll > [class*="sc-"] {
-  height: 34px !important;
-  min-width: 130px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  height: 35px !important;
+  min-width: 120px !important;
+  max-width: 180px !important;
+  gap: 4px !important;
+  padding: 0 4px !important;
   flex: 0 0 auto !important;
   border-right: 1px solid var(--vscode-tab-border, #4a464f) !important;
+  color: var(--vscode-tab-inactiveForeground, rgb(147, 143, 155)) !important;
+  background-color: var(
+    --vscode-tab-inactiveBackground,
+    rgb(40, 36, 46)
+  ) !important;
+}
+.kiro-tab-scroll > [class*="sc-"][data-active="true"] {
+  color: var(--vscode-tab-activeForeground, #ffffff) !important;
+  background-color: var(
+    --vscode-tab-activeBackground,
+    var(--vscode-editor-background, #211d25)
+  ) !important;
+}
+.kiro-tab-indicator {
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 4px;
+  margin-inline-end: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background-color: transparent;
+}
+.kiro-tab-scroll > [class*="sc-"] > button {
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  padding: 0 !important;
+  margin-left: 0 !important;
 }
 
 /* Fixed 48px actions sibling — the key difference from the old sticky layout

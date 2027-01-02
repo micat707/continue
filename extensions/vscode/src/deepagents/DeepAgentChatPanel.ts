@@ -156,7 +156,8 @@ export class DeepAgentChatPanel {
       // read_files carries an array of paths; interrupt if any is outside and
       // unapproved. Unknown shapes never stall the run.
       if (Array.isArray(args?.paths)) return args.paths.some(isOutside);
-      const p = args?.file_path ?? args?.path;
+      const p =
+        args?.file_path ?? args?.path ?? args?.filepath ?? args?.targetFile;
       // Only interrupt when we can clearly see an out-of-workspace path; an
       // unrecognized request shape must NOT stall the run. A path the user
       // already approved this session is let through without re-prompting.
@@ -421,7 +422,8 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
         const decisions = Array.isArray(msg.decisions) ? msg.decisions : [];
         decisions.forEach((d, i) => {
           const args = this.pendingActions[i]?.args ?? {};
-          const p = args.file_path ?? args.path;
+          const p =
+            args.file_path ?? args.path ?? args.filepath ?? args.targetFile;
           if (d?.type === "approve" && typeof p === "string") {
             approvePath(this.approvedPaths, p);
           }

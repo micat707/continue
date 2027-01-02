@@ -150,7 +150,7 @@ export function TurnNavigator({ turns }: { turns: TurnItem[] }) {
         />
       )}
       <div
-        className={`kiro-turn-nav${open ? "is-open" : ""}`}
+        className={`kiro-turn-nav ${open ? "is-open" : ""}`}
         style={{ bottom: bottomOffset }}
       >
         <div

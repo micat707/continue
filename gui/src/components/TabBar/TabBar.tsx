@@ -681,6 +681,7 @@ export const TabBar = React.forwardRef<HTMLDivElement, TabBarProps>(
               <Tab
                 key={tab.id}
                 isActive={tab.isActive}
+                data-active={tab.isActive ? "true" : "false"}
                 onClick={() => handleTabClick(tab.id)}
                 onContextMenu={(e) => openTabMenu(e, tab.id)}
                 onAuxClick={(e) => {
@@ -709,7 +710,10 @@ export const TabBar = React.forwardRef<HTMLDivElement, TabBarProps>(
                     }}
                   />
                 ) : (
-                  <TabTitle>{tab.title}</TabTitle>
+                  <>
+                    <span className="kiro-tab-indicator" aria-hidden="true" />
+                    <TabTitle>{tab.title}</TabTitle>
+                  </>
                 )}
                 <CloseButton
                   isActive={tab.isActive}

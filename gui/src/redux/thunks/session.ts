@@ -22,6 +22,7 @@ import {
 } from "../slices/sessionSlice";
 import { AppDispatch, ThunkApiType } from "../store";
 import { updateSelectedModelByRole } from "../thunks/updateSelectedModelByRole";
+import { removeTab } from "../slices/tabsSlice";
 
 const MAX_TITLE_LENGTH = 100;
 
@@ -97,6 +98,12 @@ export const deleteSession = createAsyncThunk<void, string, ThunkApiType>(
   async (id, { getState, dispatch, extra }) => {
     dispatch(deleteSessionMetadata(id)); // optimistic
     const state = getState();
+    // Kiro closes the deleted session's tab alongside removing its history.
+    // SessionListPanel overlays open tabs, so without this the deleted session
+    // would linger in the list as an untitled "New Session" row.
+    for (const tab of state.tabs.tabs) {
+      if (tab.sessionId === id) dispatch(removeTab(tab.id));
+    }
     if (id === selectActiveSession(state).id) {
       await dispatch(loadLastSession());
     }

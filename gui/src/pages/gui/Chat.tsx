@@ -30,6 +30,7 @@ import StepContainer from "../../components/StepContainer";
 import LazyMessageItem from "./LazyMessageItem";
 import StaticUserBubble from "./StaticUserBubble";
 import { MessageFooter } from "./MessageFooter";
+import { CheckpointBar } from "./CheckpointBar";
 import { TabBar } from "../../components/TabBar/TabBar";
 import { SessionListPanel } from "../../components/TabBar/SessionListPanel";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
@@ -63,6 +64,8 @@ import { ToolCallDiv } from "./ToolCallDiv";
 
 import { useStore } from "react-redux";
 import FeedbackDialog from "../../components/dialogs/FeedbackDialog";
+import { ConfirmStopDialog } from "../../components/dialogs/ConfirmStopDialog";
+import { hasRunningExecuteProgress } from "../../components/StyledMarkdownPreview/executeProgressStore";
 
 import { DeprecationBanner } from "../../components/DeprecationBanner";
 import { FatalErrorIndicator } from "../../components/config/FatalErrorNotice";
@@ -672,6 +675,36 @@ export function Chat() {
     };
   }, [history]);
 
+  // Kiro ConfirmStopDialog wiring: stopping a run with in-flight tool steps or
+  // mid-apply edits pops the native confirm dialog (verbatim Kiro DOM/CSS);
+  // plain text streaming stops immediately. `stopRun` is the shared "really
+  // stop everything now" path used by both the immediate stop and the dialog's
+  // dangerous confirm.
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const stopRun = useCallback(() => {
+    void dispatch(cancelStream());
+    if (isApplyingState) {
+      // Abort EVERY in-flight apply of this session: cancel the owning tool
+      // calls (so the later "closed" events don't resume the LLM), then reject
+      // each diff with its real streamId — the empty-payload rejectDiff used
+      // before fell back to the wrong file and never closed the apply state,
+      // leaving the status bar stuck on 正在应用更改.
+      const streamingStates = selectApplyStatesForCurrentSession(
+        reduxStore.getState(),
+      ).filter((s) => s.status === "streaming");
+      streamingStates.forEach((applyState) => {
+        if (applyState.toolCallId) {
+          dispatch(cancelToolCall({ toolCallId: applyState.toolCallId }));
+        }
+        ideMessenger.post("rejectDiff", {
+          filepath: applyState.filepath ?? "",
+          streamId: applyState.streamId,
+          toolCallId: applyState.toolCallId,
+        });
+      });
+    }
+  }, [dispatch, ideMessenger, isApplyingState]);
+
   const renderChatHistoryItem = useCallback(
     (item: ChatHistoryItemWithMessageId, index: number) => {
       const {
@@ -720,6 +753,17 @@ export function Chat() {
         const isEditingBubble = editingUserMessageId === message.id;
         return (
           <>
+            {/* Kiro takes a checkpoint automatically each time a prompt is
+                sent: the bar sits at the top of EVERY user message (CDP live:
+                .kiro-checkpoint-bar inside .user-message, before the body).
+                Restore reverts all file layers from this message onward. The
+                LAST (in-flight) turn has no layers to revert yet, so skip it. */}
+            {!isStreamingBubble && (
+              <CheckpointBar
+                sessionId={activeSessionId ?? ""}
+                turnId={String(index)}
+              />
+            )}
             <div className="kiro-user-row">
               {isStreamingBubble || isEditingBubble ? (
                 <div
@@ -822,6 +866,10 @@ export function Chat() {
                   credits={credits}
                   elapsedMs={elapsedMs}
                   modelName={modelName}
+                  copyText={
+                    typeof message.content === "string" ? message.content : ""
+                  }
+                  conversationId={activeSessionId}
                 />
               )}
             </div>
@@ -879,6 +927,10 @@ export function Chat() {
               credits={credits}
               elapsedMs={elapsedMs}
               modelName={modelName}
+              copyText={
+                typeof message.content === "string" ? message.content : ""
+              }
+              conversationId={activeSessionId}
             />
           )}
         </div>
@@ -898,10 +950,12 @@ export function Chat() {
       isSessionBusy,
       selectedModel,
       contextPercentage,
+      activeSessionId,
       lastSessionId,
       editingUserMessageId,
       handleEditUserMessage,
       turnMeta,
+      stopRun,
     ],
   );
 
@@ -909,6 +963,15 @@ export function Chat() {
 
   return (
     <>
+      <ConfirmStopDialog
+        runName="the current run"
+        open={confirmingStop}
+        onConfirm={() => {
+          setConfirmingStop(false);
+          stopRun();
+        }}
+        onCancel={() => setConfirmingStop(false)}
+      />
       {!!showSessionTabs && !isInEdit && (
         <TabBar
           ref={tabsRef}
@@ -1010,34 +1073,19 @@ export function Chat() {
                       data-severity="negative"
                       data-size="small"
                       onClick={() => {
-                        void dispatch(cancelStream());
-                        if (isApplyingState) {
-                          // Abort EVERY in-flight apply of this session: cancel
-                          // the owning tool calls (so the later "closed" events
-                          // don't resume the LLM), then reject each diff with
-                          // its real streamId — the empty-payload rejectDiff
-                          // used before fell back to the wrong file and never
-                          // closed the apply state, leaving the status bar
-                          // stuck on 正在应用更改.
-                          const streamingStates =
-                            selectApplyStatesForCurrentSession(
-                              reduxStore.getState(),
-                            ).filter((s) => s.status === "streaming");
-                          streamingStates.forEach((applyState) => {
-                            if (applyState.toolCallId) {
-                              dispatch(
-                                cancelToolCall({
-                                  toolCallId: applyState.toolCallId,
-                                }),
-                              );
-                            }
-                            ideMessenger.post("rejectDiff", {
-                              filepath: applyState.filepath ?? "",
-                              streamId: applyState.streamId,
-                              toolCallId: applyState.toolCallId,
-                            });
-                          });
+                        // Kiro ConfirmStopDialog: only confirm when stopping a
+                        // run that can leave partial changes behind (in-flight
+                        // tool steps / mid-apply edits). Plain text streaming
+                        // stops immediately without asking, exactly like Kiro.
+                        if (
+                          hasRunningToolCall ||
+                          isApplyingState ||
+                          hasRunningExecuteProgress()
+                        ) {
+                          setConfirmingStop(true);
+                          return;
                         }
+                        stopRun();
                       }}
                     >
                       Cancel

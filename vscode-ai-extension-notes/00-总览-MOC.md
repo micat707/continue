@@ -37,6 +37,7 @@ created: 2026-10-09
 | [[工具卡片路由与状态模型对比]]                | 逆向对照 · 待决策    | Kiro 按 id 状态切片 vs Continue 按工具名 switch：性能/抖动/老会话重建对比         |
 | [[会话与文件变更存储对齐 Kiro 的优化方案]]    | fork 定制 · 重构记录 | 会话改 JSONL + 文件变更内容寻址快照 + 取消 diffSnapshots + `BRAND_DIR_NAME` 统一  |
 | [[子代理与 Kiro 对齐设计]]                    | 逆向对照 · 落地设计  | 6 个 presets/上下文注入/subagent_response 回传/preset 阶段/spec 编排/子卡流式嵌套 |
+| [[Kiro 授权与流式面板对齐]]                   | 逆向对照 · 落地记录  | 授权双阶段面板/命令 deny 持久化/Working 条/XOR 互斥/CDP 实测方法与脚本            |
 
 ---
 
@@ -87,6 +88,9 @@ flowchart TD
 
 > [!tip] 我想**了解子代理如何与 Kiro 对齐**（已落地）
 > 直接看 [[子代理与 Kiro 对齐设计]]：`invoke_sub_agent` presets 清单、steering/fileTree/contextFiles/specTask 注入通道、`subagent_response` 回传与 handoff files、preset 阶段化提示词、spec 生成/执行编排，以及子卡流式嵌套渲染（`agentSubtaskId`）。
+
+> [!tip] 我想**对齐 Kiro 的授权/流式面板**（已落地）
+> 直接看 [[Kiro 授权与流式面板对齐]]：面板触发提示词速查、`.agent-interaction-panel` 骨架与实测基准值（按钮/间距/字体/描边）、文件与命令授权双阶段、`executeDenylist` 持久化拒绝、XOR 互斥与闪烁光标移除，以及 CDP 验证脚本清单。
 
 ---
 

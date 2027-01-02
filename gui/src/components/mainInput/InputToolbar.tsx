@@ -30,6 +30,7 @@ import { ModeSelect } from "../ModeSelect";
 import { Button } from "../ui";
 import { useFontSize } from "../ui/font";
 import ContextStatus from "./ContextStatus";
+import { PermissionModeMenu } from "./PermissionModeMenu";
 import HoverItem from "./InputToolbar/HoverItem";
 
 export interface ToolbarOptions {
@@ -102,6 +103,10 @@ function InputToolbar(props: InputToolbarProps) {
               </HoverItem>
             </ToolTip>
           )}
+          {/* Kiro permission mode menu (Supervised / Accept file changes) —
+              sits next to the model selector like Kiro's chat-input bottom
+              row. Not shown while editing a historical user message. */}
+          {!isInEdit && <PermissionModeMenu />}
           <ToolTip place="top" content="Select Model">
             <HoverItem className="!p-0">
               <ModelSelect />

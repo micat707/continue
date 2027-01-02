@@ -1,9 +1,7 @@
 import { selectActiveSession } from "../../redux/slices/sessionSlice";
 import {
   ArrowPathIcon,
-  ChevronDownIcon,
   Cog6ToothIcon,
-  CubeIcon,
   PlusIcon,
 } from "@heroicons/react/24/outline";
 import { useEffect, useRef, useState } from "react";
@@ -23,7 +21,6 @@ import {
   ListboxOptions,
   useFontSize,
 } from "../ui";
-import { Divider } from "../ui/Divider";
 
 interface ModelOptionProps {
   option: Option;
@@ -86,33 +83,34 @@ function ModelOption({
       disabled={showMissingApiKeyMsg}
       value={option.value}
       onClick={handleOptionClick}
-      className={`group ${isSelected ? "bg-list-active text-list-active-foreground" : ""}`}
+      data-selected={isSelected ? "true" : "false"}
+      className="chat-input-popup-option kiro-model-panel-option group"
     >
-      <div className="flex w-full items-center justify-between gap-5">
-        <div className="flex items-center gap-2 py-0.5">
-          <CubeIcon className="h-3 w-3 flex-shrink-0" />
-          <span className="line-clamp-1">
-            {option.title}
-            {option.isAutoDetected && (
-              <span className="text-description-muted ml-1.5 text-[10px] italic">
-                (autodetected)
-              </span>
-            )}
-            {showMissingApiKeyMsg && (
-              <span className="ml-1.5 text-[10px] italic">
-                (Missing API key)
-              </span>
-            )}
-          </span>
+      <span className="kiro-model-panel-option-check" aria-hidden="true">
+        {isSelected && <i className="kiro-icon codicon codicon-check" />}
+      </span>
+      <div className="chat-input-popup-option-content">
+        <div className="kiro-model-panel-option-header">
+          <span className="chat-input-popup-option-name">{option.title}</span>
+          {option.isAutoDetected && (
+            <span className="text-description-muted text-[10px] italic">
+              (autodetected)
+            </span>
+          )}
+          {showMissingApiKeyMsg && (
+            <span className="text-description-muted ml-1.5 text-[10px] italic">
+              (Missing API key)
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-description-muted hover:enabled:text-foreground my-0 ml-auto h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100"
+            onClick={handleConfigureClick}
+          >
+            <Cog6ToothIcon className="h-3.5 w-3.5" />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-description-muted hover:enabled:text-foreground my-0 h-4 w-4 p-0 opacity-0 transition-opacity group-hover:opacity-100"
-          onClick={handleConfigureClick}
-        >
-          <Cog6ToothIcon className="h-3.5 w-3.5" />
-        </Button>
       </div>
     </ListboxOption>
   );
@@ -130,6 +128,7 @@ function ModelSelect() {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [options, setOptions] = useState<Option[]>([]);
   const [sortedOptions, setSortedOptions] = useState<Option[]>([]);
+  const [filter, setFilter] = useState("");
   const { selectedProfile } = useAuth();
   const tinyFont = useFontSize(-4);
 
@@ -252,20 +251,26 @@ function ModelSelect() {
         <ListboxButton
           data-testid="model-select-button"
           ref={buttonRef}
-          className="text-description h-[18px] gap-1 border-none"
+          className="model-selector-trigger"
         >
-          <span className="line-clamp-1 break-all hover:brightness-110">
+          <span className="model-selector-label">
             {modelSelectTitle(selectedModel) || "Select model"}
           </span>
-          <ChevronDownIcon
-            className="hidden h-2 w-2 flex-shrink-0 hover:brightness-110 min-[200px]:flex"
-            aria-hidden="true"
-          />
         </ListboxButton>
-        <ListboxOptions className="min-w-[160px]">
-          <div className="flex items-center justify-between px-1.5 py-1">
-            <span className="text-description text-xs font-medium">Models</span>
-            <div className="flex items-center gap-0.5">
+        <ListboxOptions className="chat-input-popup-menu kiro-model-selector-popup">
+          <div className="kiro-model-panel-body">
+            <div className="kiro-model-panel-header">
+              <span className="kiro-model-panel-title">Model</span>
+              <input
+                className="kiro-model-selector-search"
+                role="combobox"
+                aria-label="Filter models"
+                placeholder="Filter models"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              />
               <Button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -274,59 +279,63 @@ function ModelSelect() {
                 variant="ghost"
                 size="sm"
                 className="my-0 h-5 w-5 p-0"
+                title="Configure models"
               >
                 <Cog6ToothIcon className="text-description h-3.5 w-3.5" />
               </Button>
             </div>
-          </div>
 
-          <div className="no-scrollbar max-h-[300px] overflow-y-auto">
-            {isConfigLoading ? (
-              <div className="text-description flex items-center gap-2 px-2 pb-2 pt-1 text-xs">
-                <ArrowPathIcon className="animate-spin-slow h-3 w-3" />
-                <span>Loading config</span>
+            <div className="kiro-model-selector-list">
+              {isConfigLoading ? (
+                <div className="text-description flex items-center gap-2 px-2 pb-2 pt-1 text-xs">
+                  <ArrowPathIcon className="animate-spin-slow h-3 w-3" />
+                  <span>Loading config</span>
+                </div>
+              ) : hasNoModels ? (
+                <div className="text-description-muted px-2 py-4 text-center text-sm">
+                  No models configured
+                </div>
+              ) : sortedOptions.filter((o) =>
+                  o.title.toLowerCase().includes(filter.trim().toLowerCase()),
+                ).length === 0 ? (
+                <div className="context-picker-empty">No matching models</div>
+              ) : (
+                sortedOptions
+                  .filter((o) =>
+                    o.title.toLowerCase().includes(filter.trim().toLowerCase()),
+                  )
+                  .map((option, idx) => (
+                    <ModelOption
+                      option={option}
+                      idx={idx}
+                      key={idx}
+                      showMissingApiKeyMsg={option.apiKey === ""}
+                      isSelected={option.value === selectedModel?.title}
+                    />
+                  ))
+              )}
+            </div>
+
+            {!isConfigLoading && (
+              <div className="kiro-model-panel-settings">
+                <ListboxOption
+                  key={options.length}
+                  onClick={onClickAddModel}
+                  value={"addModel" as any}
+                  fontSizeModifier={-2}
+                  className="px-2 py-2"
+                >
+                  <span className="text-description text-2xs flex flex-row items-center">
+                    <PlusIcon className="mr-1.5 h-3.5 w-3.5" />
+                    Add Chat model
+                  </span>
+                </ListboxOption>
+                <div className="kiro-model-panel-settings-note">
+                  <code>{getMetaKeyLabel()}'</code> to toggle model
+                </div>
               </div>
-            ) : hasNoModels ? (
-              <div className="text-description-muted px-2 py-4 text-center text-sm">
-                No models configured
-              </div>
-            ) : (
-              sortedOptions.map((option, idx) => (
-                <ModelOption
-                  option={option}
-                  idx={idx}
-                  key={idx}
-                  showMissingApiKeyMsg={option.apiKey === ""}
-                  isSelected={option.value === selectedModel?.title}
-                />
-              ))
             )}
           </div>
-
-          {!isConfigLoading && (
-            <>
-              <Divider className="!mb-0" />
-              <ListboxOption
-                key={options.length}
-                onClick={onClickAddModel}
-                value={"addModel" as any}
-                fontSizeModifier={-2}
-                className="px-2 py-2"
-              >
-                <span className="text-description text-2xs flex flex-row items-center">
-                  <PlusIcon className="mr-1.5 h-3.5 w-3.5" />
-                  Add Chat model
-                </span>
-              </ListboxOption>
-
-              <Divider className="!my-0" />
-              <div className="text-description flex items-center justify-start p-2">
-                <span className="block" style={{ fontSize: tinyFont }}>
-                  <code>{getMetaKeyLabel()}'</code> to toggle model
-                </span>
-              </div>
-            </>
-          )}
         </ListboxOptions>
       </div>
     </Listbox>

@@ -217,6 +217,51 @@ const changedFilesBySession = new Map<
 >();
 const loadedSessions = new Set<string>();
 
+/**
+ * Kiro permission mode (chat-input menu). Official semantics
+ * (kiro.dev/docs/chat/autopilot):
+ * - "supervised" (default): every file edit pauses for approval.
+ * - "autopilot" (Accept file changes): file create/edit/delete runs without
+ *   per-turn approval; shell commands still follow permission rules (never
+ *   auto-approved by the mode); deny rules always win in either mode.
+ * Global (not per-session): the GUI pushes it on switch, mirroring Kiro's
+ * mode applying "from the next action onward" across the session.
+ */
+let agentPermissionMode: "supervised" | "autopilot" = "supervised";
+export function setAgentPermissionMode(mode: string): void {
+  agentPermissionMode = mode === "autopilot" ? "autopilot" : "supervised";
+}
+
+/** Write-style governed tools (fs_write/fs_append/str_replace/delete_file) —
+ *  the set "Accept file changes" auto-approves. */
+const WRITE_STYLE_TOOLS = new Set([
+  "fs_write",
+  "fs_append",
+  "str_replace",
+  "delete_file",
+]);
+function isWriteStyleTool(tool: string): boolean {
+  return WRITE_STYLE_TOOLS.has(tool);
+}
+
+/** Extract candidate file paths from a LangGraph tool-call args object.
+ *  Tools name their path argument differently: `file_path`, `path`,
+ *  `filepath` (fs_write), `targetFile` (delete_file), `paths` (read_files). */
+function toolArgPaths(args: any): string[] {
+  if (!args || typeof args !== "object") return [];
+  const out: string[] = [];
+  if (Array.isArray(args.paths)) {
+    for (const p of args.paths) {
+      if (typeof p === "string" && p.trim()) out.push(p);
+    }
+  }
+  for (const key of ["file_path", "path", "filepath", "targetFile"]) {
+    const p = args[key];
+    if (typeof p === "string" && p.trim()) out.push(p);
+  }
+  return out;
+}
+
 /** Initialize disk persistence for changed-files (called once at activation). */
 export function setChangedFilesRoot(
   globalStoragePath: string,
@@ -391,6 +436,58 @@ export async function clearSessionChangedFiles(
 
   await saveChangedFiles(sessionId, Array.from(map.values()));
   return removed;
+}
+
+/**
+ * Kiro checkpoint bar "Restore" ("Revert all code changes from this point
+ * forward"): mark every ACTIVE layer whose turnId number is >= `fromTurnId`
+ * as undone. turnId is the history index of the triggering user message, so
+ * the checkpoint taken at a user message covers exactly "all turns from that
+ * index on". Returns the touched files whose `originalContent` is the
+ * CHECKPOINT-TIME content the caller must write back to disk (undefined =
+ * the file did not exist at the checkpoint and must be deleted). Layers stay
+ * in place with `undone: true` (Redo still works layer-by-layer).
+ * Legacy layers with non-numeric turn ids can't be positioned and are left
+ * untouched.
+ */
+export async function clearSessionChangedFilesFromTurn(
+  sessionId: string,
+  fromTurnId: string,
+): Promise<SessionChangedFile[]> {
+  await ensureSessionLoaded(sessionId);
+  const map = changedFilesBySession.get(sessionId);
+  if (!map) return [];
+  const from = Number(fromTurnId);
+  if (!Number.isFinite(from)) return [];
+  const touched: SessionChangedFile[] = [];
+
+  for (const f of map.values()) {
+    const turns = f.turns;
+    if (!turns || turns.length === 0) continue;
+    let changed = false;
+    for (const t of turns) {
+      const n = Number(t.turnId);
+      if (Number.isFinite(n) && n >= from && !t.undone) {
+        t.undone = true;
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    // Checkpoint-time content = newest KEPT active layer's afterContent,
+    // falling back to the session original (undefined = did not exist then).
+    let checkpointContent: string | undefined = f.originalContent;
+    for (const t of turns) {
+      const n = Number(t.turnId);
+      if (Number.isFinite(n) && n < from && !t.undone) {
+        checkpointContent = t.afterContent ?? checkpointContent;
+      }
+    }
+    touched.push({ ...f, originalContent: checkpointContent });
+    refreshSessionSnapshots(f);
+  }
+
+  await saveChangedFiles(sessionId, Array.from(map.values()));
+  return touched;
 }
 
 /**
@@ -624,28 +721,23 @@ async function buildSessionRuntime(
       return "allow";
     }
     if (deniedPaths.has(normalizePath(path))) return "deny";
+    // Kiro "Accept file changes" (legacy Autopilot) mode: file
+    // create/edit/delete runs WITHOUT per-turn approval. Shell commands are
+    // NOT covered (they still follow permission rules / ask), and deny rules
+    // always win — the check above already handled them.
+    if (agentPermissionMode === "autopilot" && isWriteStyleTool(tool)) {
+      return "allow";
+    }
     return resolveAction({ tool, scope: trustScopeOf(path), merged });
   };
 
   const permEngine = {
     effectiveAction,
     // The approval card only fires for "ask"; allow/deny never prompt.
-    shouldInterrupt: (tool: string, req: any): boolean => {
-      const args = req?.toolCall?.args;
-      // read_files carries an array of paths; interrupt if any of them needs
-      // approval (a non-string/unknown shape never stalls the run).
-      if (Array.isArray(args?.paths)) {
-        return args.paths.some(
-          (p: unknown) =>
-            typeof p === "string" &&
-            p.trim() &&
-            effectiveAction(tool, p) === "ask",
-        );
-      }
-      const p = args?.file_path ?? args?.path;
-      if (typeof p !== "string" || !p.trim()) return false;
-      return effectiveAction(tool, p) === "ask";
-    },
+    shouldInterrupt: (tool: string, req: any): boolean =>
+      toolArgPaths(req?.toolCall?.args).some(
+        (p) => effectiveAction(tool, p) === "ask",
+      ),
   };
 
   // Path-bearing tools that can be governed by the policy. Tools not in this
@@ -1944,8 +2036,8 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
               policyPersisted = true;
               return;
             }
-            const p = req?.args?.file_path ?? req?.args?.path;
-            if (typeof p !== "string") return;
+            const p = toolArgPaths(req?.args)[0];
+            if (!p) return;
             // Kiro's confirm stage sends the chosen path pattern (`**`, parent
             // dir, or exact path) separately from the triggering file path.
             const trustedDir =

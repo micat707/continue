@@ -68,6 +68,14 @@ export function getExecuteDone(runId: string): {
   return { done: r?.done ?? false, exitCode: r?.exitCode ?? null };
 }
 
+/** True while any DeepAgent command run is still in flight. */
+export function hasRunningExecuteProgress(): boolean {
+  for (const r of runs.values()) {
+    if (!r.done) return true;
+  }
+  return false;
+}
+
 /** Subscribe to changes for `runId`; returns an unsubscribe function. */
 export function subscribeExecuteProgress(
   runId: string,

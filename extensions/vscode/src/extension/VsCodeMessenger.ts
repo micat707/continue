@@ -446,6 +446,14 @@ export class VsCodeMessenger {
 
     this.onWebview("getChangedFiles", async () => ide.getChangedFiles());
 
+    // Kiro permission mode menu ("Supervised" vs "Accept file changes",
+    // legacy Autopilot). Applies from the next action onward, session-wide.
+    this.onWebview("setPermissionMode", async ({ data }) => {
+      const { setAgentPermissionMode } = await getDeepAgentLLM();
+      setAgentPermissionMode(String((data as any)?.mode ?? "supervised"));
+      return true;
+    });
+
     // Files the current DeepAgent session wrote/edited via write_file/edit_file
     // (build artifacts from `execute` are excluded). The GUI renders these as a
     // categorized "session changes" summary after the agent finishes.
@@ -475,6 +483,34 @@ export class VsCodeMessenger {
         scope,
         turnId,
       );
+      for (const f of files) {
+        const uri = vscode.Uri.file(f.filepath);
+        try {
+          if (typeof f.originalContent === "string") {
+            await vscode.workspace.fs.writeFile(
+              uri,
+              Buffer.from(f.originalContent, "utf8"),
+            );
+          } else {
+            await vscode.workspace.fs.delete(uri, { useTrash: true });
+          }
+        } catch {
+          // File may be outside the workspace / already deleted — best effort.
+        }
+      }
+      return files.length;
+    });
+
+    // Kiro checkpoint bar "Restore" ("Revert all code changes from this point
+    // forward"): mark every changed-file layer from `fromTurnId` onward as
+    // undone, then write each touched file's CHECKPOINT-TIME content back to
+    // disk (or delete files that did not exist at the checkpoint).
+    this.onWebview("revertFromCheckpoint", async ({ data }) => {
+      const { clearSessionChangedFilesFromTurn } = await getDeepAgentLLM();
+      const sid = (data as any)?.sessionId;
+      const fromTurnId = (data as any)?.fromTurnId;
+      if (!sid || typeof fromTurnId !== "string") return 0;
+      const files = await clearSessionChangedFilesFromTurn(sid, fromTurnId);
       for (const f of files) {
         const uri = vscode.Uri.file(f.filepath);
         try {
