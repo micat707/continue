@@ -179,6 +179,16 @@
   background: var(--vscode-editor-background, #211d25);
 }
 
+/* Isolate each message card's layout: during a fast sash drag the webview
+   receives a rapid sequence of viewport width updates, and confining reflow
+   to each top-level card keeps the native layout on the webview main thread
+   short so the viewport width tracks the iframe/auxiliary bar more closely
+   (measured ~15% less resize lag). Unlike content-visibility this has no
+   placeholder height jump, so tab switches stay stable. */
+.kiro-chat-scroll > * {
+  contain: layout style;
+}
+
 /* Messages mount synchronously, matching Kiro's SessionView. Keep the class
    as a stable hook, but do not apply content-visibility here: the placeholder
    → real height transition made tab switches visibly move upward. */
@@ -1797,6 +1807,7 @@
   outline: none;
   min-width: 0;
   max-width: 180px;
+  width: 100%;
   box-sizing: border-box;
   transition: background-color 0.2s ease;
 }
@@ -2596,6 +2607,175 @@
   color: var(--vscode-textLink-foreground);
 }
 
+/* ---- Kiro Autopilot toggle switch (D8 / C2, 9223 live + style.css verbatim)
+ * Kiro's resolveControlKind renders this toggle for 2 autonomy levels
+ * (Supervised / Autopilot) and a dropdown only for >= 3 levels. ---- */
+.kiro-toggle-switch {
+  --text-lg: calc(var(--vscode-font-size, 13px) + 3px);
+  --toggle-switch-padding-inline: var(--spacing-xs);
+  --toggle-switch-padding-block: var(--spacing-xs);
+  --toggle-switch-font-size: calc(var(--vscode-font-size, 13px) - 2px);
+  --toggle-switch-border-radius: var(--radius-md);
+  --toggle-switch-containerBackground: var(
+    --vscode-button-tertiaryBackground,
+    transparent
+  );
+  /* Kiro theme defines --vscode-button-tertiaryHoverBackground as
+     hsl(from #ffffff h s l / .1) (10% white). Our theme lacks both tokens, so
+     fall back to that tint instead of the accent button background. */
+  --toggle-switch-containerHoverBackground: var(
+    --vscode-button-tertiaryHoverBackground,
+    rgba(255, 255, 255, 0.1)
+  );
+  --toggle-switch-onForeground: var(
+    --vscode-toggleSwitch-onForeground,
+    var(--vscode-button-foreground)
+  );
+  --toggle-switch-onBackground: var(
+    --vscode-toggleSwitch-onBackground,
+    var(--vscode-button-background)
+  );
+  --toggle-switch-offForeground: var(
+    --vscode-toggleSwitch-offForeground,
+    #ffffff
+  );
+  --toggle-switch-offBackground: var(
+    --vscode-toggleSwitch-offBackground,
+    var(--vscode-input-background, var(--vscode-button-secondaryBackground))
+  );
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  background-color: var(--toggle-switch-containerBackground);
+  box-sizing: border-box;
+  padding-inline: var(--toggle-switch-padding-inline);
+  padding-block: var(--toggle-switch-padding-block);
+  border-radius: var(--toggle-switch-border-radius);
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+  border: 1px solid var(--vscode-contrastBorder);
+  font-size: var(--toggle-switch-font-size);
+  text-wrap: nowrap;
+}
+.kiro-toggle-switch:hover {
+  background-color: var(--toggle-switch-containerHoverBackground);
+}
+.kiro-toggle-switch > input {
+  appearance: none;
+  outline: none;
+  position: relative;
+  display: inline-block;
+  width: calc(1.75 * var(--text-lg));
+  height: var(--text-lg);
+  margin: 0;
+  border-radius: var(--radius-lg, 8px);
+  background-color: var(--toggle-switch-offBackground);
+  border: 1px solid
+    var(
+      --vscode-input-border,
+      var(
+        --vscode-contrastBorder,
+        var(--vscode-panel-border, rgba(128, 128, 128, 0.3))
+      )
+    );
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+  cursor: pointer;
+}
+.kiro-toggle-switch > input::after {
+  content: "";
+  position: absolute;
+  --toggle-switch-thumb-padding: var(--spacing-xxs, 2px);
+  --toggle-switch-border-width: 1px;
+  top: 50%;
+  left: calc(
+    var(--toggle-switch-thumb-padding) - var(--toggle-switch-border-width)
+  );
+  transform: translateY(-50%);
+  width: calc(var(--text-lg) - (2 * var(--toggle-switch-thumb-padding)));
+  height: calc(var(--text-lg) - (2 * var(--toggle-switch-thumb-padding)));
+  border-radius: var(--radius-lg, 8px);
+  background-color: var(--toggle-switch-offForeground);
+  transition:
+    background-color 0.2s ease,
+    left 0.2s ease,
+    transform 0.2s ease;
+}
+.kiro-toggle-switch > input:checked::after {
+  left: calc(
+    0.75 * var(--text-lg) + var(--toggle-switch-thumb-padding) -
+      var(--toggle-switch-border-width)
+  );
+  transform: translateY(-50%);
+  background-color: var(--toggle-switch-onForeground);
+}
+.kiro-toggle-switch > input:checked {
+  background-color: var(--toggle-switch-onBackground);
+  border-color: var(--toggle-switch-onBackground);
+}
+.kiro-toggle-switch > input:not(:checked) {
+  background-color: var(--toggle-switch-offBackground);
+  border-color: var(--vscode-input-border, var(--vscode-contrastBorder));
+}
+.kiro-toggle-switch > label {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+/* ---- Kiro send-prompt submit button (9223 live + style.css verbatim) ----
+   24x24 rounded-8 square with codicon-arrow-up; enabled uses submitBackground,
+   empty/disabled uses the 7% white submitDisabledBackground. */
+/* Kiro `.chat-input-top-row`: editor flex-1 min-width-0 + right-aligned submit arrow. */
+.kiro-input-top-row {
+  display: flex;
+  gap: var(--spacing-md);
+  align-items: flex-start;
+}
+.kiro-input-top-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.kiro-button[data-variant="submit"] {
+  flex-shrink: 0;
+  --button-padding-inline: var(--spacing-xs);
+  --button-padding-block: var(--spacing-xs);
+  --button-foreground: var(--vscode-button-submitForeground, #f2f1f4);
+  --button-background: var(--vscode-button-submitBackground, #7138cc);
+  --button-hover-foreground: var(
+    --vscode-button-submitHoverForeground,
+    var(--vscode-button-foreground)
+  );
+  --button-hover-background: var(
+    --vscode-button-submitHoverBackground,
+    #8e47ff
+  );
+  border-radius: var(--radius-lg, 8px);
+  border: none;
+}
+.kiro-button[data-variant="submit"] .kiro-icon.codicon[class*="codicon-"] {
+  --icon-font-size: 16px;
+}
+.kiro-button[data-variant="submit"][disabled],
+.kiro-button[data-variant="submit"][data-loading="true"] {
+  --button-foreground: var(--vscode-button-submitDisabledForeground, #ffffff);
+  --button-background: var(
+    --vscode-button-submitDisabledBackground,
+    rgba(255, 255, 255, 0.07)
+  );
+  --button-hover-background: var(
+    --vscode-button-submitDisabledBackground,
+    rgba(255, 255, 255, 0.07)
+  );
+  --button-hover-foreground: var(
+    --vscode-button-submitDisabledForeground,
+    #ffffff
+  );
+  cursor: not-allowed;
+}
+
 /* Shared chat-input popup (Kiro verbatim): dropdown-colored floating menu
    used by the permission mode picker (and future input popups). */
 .chat-input-popup-menu {
@@ -3388,6 +3568,15 @@ html body [data-streamdown="code-block-body"] ::-webkit-scrollbar-button {
   border: 1px solid var(--kiro-frame-border);
   background-color: var(--vscode-chatCode-background);
   overflow: hidden; /* clip body to the rounded outer frame */
+  /* Mirror Kiro's `[data-streamdown="code-block"]` inline style
+     (`contentVisibility:"auto", containIntrinsicSize:"auto 200px"` in
+     kiro-ui-agent-chat's mermaid chunk): skip layout/paint of off-screen code
+     blocks during rapid sash drags so a wide resize doesn't trigger a ~100ms
+     native reflow of every highlighted line. `auto 200px` remembers the last
+     real height once rendered, avoiding the placeholder height jump that
+     broke tab switches when content-visibility was tried without it. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
 }
 .kiro-code-block-header {
   display: flex;

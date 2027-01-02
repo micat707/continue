@@ -16,6 +16,7 @@ import useUpdatingRef from "../../../hooks/useUpdatingRef";
 import { useAppDispatch, useAppSelector } from "../../../redux/hooks";
 import { selectSelectedChatModel } from "../../../redux/slices/configSlice";
 import InputToolbar, { ToolbarOptions } from "../InputToolbar";
+import { SubmitArrowButton } from "../SubmitArrowButton";
 import { ComboBoxItem } from "../types";
 import { DragOverlay } from "./components/DragOverlay";
 import { InputBoxDiv } from "./components/StyledComponents";
@@ -286,21 +287,25 @@ function TipTapEditorInner(props: TipTapEditorProps) {
       }}
     >
       <div className="kiro-input-content px-2.5 pb-1 pt-2">
-        <EditorContent
-          className={`scroll-container overflow-y-scroll ${props.isMainInput ? "max-h-[70vh]" : ""}`}
-          spellCheck={false}
-          editor={editor}
-          onClick={(event) => {
-            event.stopPropagation();
-          }}
-        />
+        <div className="kiro-input-top-row">
+          <EditorContent
+            className={`scroll-container min-w-0 flex-1 overflow-y-scroll ${props.isMainInput ? "max-h-[70vh]" : ""}`}
+            spellCheck={false}
+            editor={editor}
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          />
+          {props.isMainInput && (
+            <SubmitArrowButton onEnter={onEnter} disabled={isStreaming} />
+          )}
+        </div>
         <InputToolbar
           isMainInput={props.isMainInput}
           toolbarOptions={props.toolbarOptions}
           activeKey={activeKey}
           hidden={shouldHideToolbar && !props.isMainInput}
           onAddContextItem={() => insertCharacterWithWhitespace("@")}
-          onEnter={onEnter}
           onImageFileSelected={(file) => {
             void handleImageFile(ideMessenger, file).then((result) => {
               if (!editor) {

@@ -247,7 +247,7 @@ function ModelSelect() {
         );
       }}
     >
-      <div className="relative flex">
+      <div className="relative flex w-full min-w-0">
         <ListboxButton
           data-testid="model-select-button"
           ref={buttonRef}

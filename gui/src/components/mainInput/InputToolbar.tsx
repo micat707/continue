@@ -6,7 +6,6 @@ import {
   PhotoIcon,
 } from "@heroicons/react/24/outline";
 import { LightBulbIcon as LightBulbIconSolid } from "@heroicons/react/24/solid";
-import { InputModifiers } from "core";
 import {
   modelSupportsImages,
   modelSupportsReasoning,
@@ -14,7 +13,6 @@ import {
 import { memo, useContext, useRef } from "react";
 import { IdeMessengerContext } from "../../context/IdeMessenger";
 import { useAppDispatch, useAppSelector } from "../../redux/hooks";
-import { selectUseActiveFile } from "../../redux/selectors";
 import { selectSelectedChatModel } from "../../redux/slices/configSlice";
 import { setHasReasoningEnabled } from "../../redux/slices/sessionSlice";
 import { setReasoningSetting } from "../../redux/slices/uiSlice";
@@ -23,7 +21,7 @@ import {
   togglePanel,
 } from "../../redux/slices/artifactsSlice";
 import { exitEdit } from "../../redux/thunks/edit";
-import { getMetaKeyLabel, isMetaEquivalentKeyPressed } from "../../util";
+import { getMetaKeyLabel } from "../../util";
 import { ToolTip } from "../gui/Tooltip";
 import ModelSelect from "../modelSelection/ModelSelect";
 import { ModeSelect } from "../ModeSelect";
@@ -42,7 +40,6 @@ export interface ToolbarOptions {
 }
 
 interface InputToolbarProps {
-  onEnter?: (modifiers: InputModifiers) => void;
   onAddContextItem?: () => void;
   onClick?: () => void;
   onImageFileSelected?: (file: File) => void;
@@ -58,19 +55,15 @@ function InputToolbar(props: InputToolbarProps) {
   const ideMessenger = useContext(IdeMessengerContext);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const defaultModel = useAppSelector(selectSelectedChatModel);
-  const useActiveFile = useAppSelector(selectUseActiveFile);
   const isInEdit = useAppSelector(
     (store) => selectActiveSession(store).isInEdit,
   );
-  const codeToEdit = useAppSelector((store) => store.editModeState.codeToEdit);
   const artifactCount = useAppSelector(
     (store) => selectArtifacts(store).items.length,
   );
   const hasReasoningEnabled = useAppSelector(
     (store) => selectActiveSession(store).hasReasoningEnabled,
   );
-  const isEnterDisabled =
-    props.disabled || (isInEdit && codeToEdit.length === 0);
 
   const supportsImages =
     defaultModel &&
@@ -95,10 +88,10 @@ function InputToolbar(props: InputToolbarProps) {
           fontSize: smallFont,
         }}
       >
-        <div className="xs:gap-1.5 flex flex-row items-center gap-1">
+        <div className="xs:gap-1.5 flex min-w-0 flex-1 flex-row items-center gap-1">
           {!isInEdit && (
             <ToolTip place="top" content="Select Mode">
-              <HoverItem className="!p-0">
+              <HoverItem className="shrink-0 !p-0">
                 <ModeSelect />
               </HoverItem>
             </ToolTip>
@@ -108,7 +101,7 @@ function InputToolbar(props: InputToolbarProps) {
               row. Not shown while editing a historical user message. */}
           {!isInEdit && <PermissionModeMenu />}
           <ToolTip place="top" content="Select Model">
-            <HoverItem className="!p-0">
+            <HoverItem className="min-w-0 flex-1 overflow-hidden !p-0">
               <ModelSelect />
             </HoverItem>
           </ToolTip>
@@ -217,29 +210,6 @@ function InputToolbar(props: InputToolbarProps) {
               </span>
             </HoverItem>
           )}
-          <ToolTip place="top" content="Send (⏎)">
-            <Button
-              variant={props.isMainInput ? "primary" : "secondary"}
-              size="sm"
-              data-testid="submit-input-button"
-              onClick={async (e) => {
-                if (props.onEnter) {
-                  props.onEnter({
-                    useCodebase: false,
-                    noContext: useActiveFile
-                      ? isMetaEquivalentKeyPressed(e as any) || e.altKey
-                      : !(isMetaEquivalentKeyPressed(e as any) || e.altKey),
-                  });
-                }
-              }}
-              disabled={isEnterDisabled}
-            >
-              <span className="hidden md:inline">
-                ⏎ {props.toolbarOptions?.enterText ?? "Enter"}
-              </span>
-              <span className="md:hidden">⏎</span>
-            </Button>
-          </ToolTip>
         </div>
       </div>
     </>

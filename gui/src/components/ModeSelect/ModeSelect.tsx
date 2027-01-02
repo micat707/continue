@@ -95,7 +95,7 @@ export function ModeSelect() {
           className="xs:px-2 text-description bg-lightgray/20 gap-1 rounded-full border-none px-1.5 py-0.5 transition-colors duration-200 hover:brightness-110"
         >
           <ModeIcon mode={mode} />
-          <span className="hidden sm:block">
+          <span className="2xs:block hidden">
             {mode === "chat" ? "Chat" : mode === "agent" ? "Agent" : "Plan"}
           </span>
           <ChevronDownIcon
