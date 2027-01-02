@@ -10,16 +10,21 @@ import {
   getHitlConfirming,
   markHitlPending,
   removeHitlApproval,
+  setHitlCommandDecision,
   setHitlConfirming,
+  setHitlFileDecision,
   subscribeHitlApprovals,
+  type HitlCommandRequestItem,
+  type HitlFileRequestItem,
   type HitlPendingAction,
 } from "../../../../util/hitlPendingStore";
 import type { ReviewChangeItem } from "./ReviewChangesCard";
-import type {
-  PathPattern,
-  PermissionChoice,
-  PermissionScope,
-  PermissionScopeRequest,
+import {
+  toKiroTitle,
+  type PathPattern,
+  type PermissionChoice,
+  type PermissionScope,
+  type PermissionScopeRequest,
 } from "./PermissionScopeDialog";
 
 export interface HitlDecision {
@@ -31,9 +36,29 @@ export interface HitlDecision {
   pathPattern?: PathPattern;
   /** Directory (or `**`) that the backend should remember as trusted. */
   trustedDir?: string;
+  /** Command mode: concrete allowlist/denylist entry (e.g. `git stash`). */
+  commandPattern?: string;
 }
 
 type PendingAction = HitlPendingAction;
+
+/** Command approvals: foreground shell run or background process start. */
+function commandKindOf(a: PendingAction): "command" | "background" | null {
+  if (
+    a.name === "execute" ||
+    a.name === "execute_pwsh" ||
+    a.name === "execute_bash"
+  ) {
+    return "command";
+  }
+  if (
+    (a.name === "control_process" || a.name === "control_pwsh_process") &&
+    a.args?.action === "start"
+  ) {
+    return "background";
+  }
+  return null;
+}
 
 type PendingConfirmation = {
   requestId: string;
@@ -211,38 +236,59 @@ export function useDeepAgentHitl() {
       };
     });
 
-    addHitlApproval({
-      requestId,
-      sessionId: ownerSessionId,
-      items,
-      actions,
-    });
+    // Kiro permission-request mode: when the whole interrupt is shell commands
+    // (foreground execute / background start) the panel presents them one at
+    // a time with Allow / Deny (title = "Your approval is required to
+    // continue: <command>", command preview, no bulk reject of the others).
+    const commandKinds = actions.map(commandKindOf);
+    const commandOnly =
+      actions.length > 0 && commandKinds.every((k) => k !== null);
+    const commandItems: HitlCommandRequestItem[] | undefined = commandOnly
+      ? actions.map((a, i) => ({
+          id: String(i),
+          command: typeof a.args?.command === "string" ? a.args.command : "",
+          kind: commandKinds[i] as "command" | "background",
+        }))
+      : undefined;
 
-    // Single file-access action: skip the plain Approve/Reject card entirely
-    // and open the Kiro-style panel directly, defaulting to "This session".
-    // Multiple actions / commands still use the first card so the user sees
-    // everything being authorized.
-    if (actions.length === 1) {
-      const a = actions[0];
+    // Kiro generic permission panel: when the whole interrupt is file-access
+    // tools, show the options stage (Allow / Always allow / Deny / Always
+    // deny, queued one at a time); "Always …" opens the confirm stage. The
+    // panel itself does NOT show the path — it stays on the tool card in the
+    // transcript, exactly like Kiro.
+    const filePerms = actions.map((a) => {
+      const perm = describePermission(String(a.name ?? ""));
       const p =
         a.args?.file_path ??
         a.args?.path ??
         a.args?.targetFile ??
         (Array.isArray(a.args?.paths) ? a.args.paths[0] : undefined);
-      const perm = describePermission(String(a.name ?? ""));
-      if (perm && typeof p === "string") {
-        const displayP = a.displayPath ?? p;
-        setHitlConfirming({
-          requestId,
-          actions,
-          idx: 0,
-          toolName: String(a.name ?? ""),
-          path: p,
-          displayPath: typeof displayP === "string" ? displayP : undefined,
-        });
-        return;
-      }
-    }
+      if (!perm || typeof p !== "string") return null;
+      const displayP = a.displayPath ?? p;
+      return {
+        title: toKiroTitle(String(a.name ?? "")),
+        scope: perm.scope,
+        path: p,
+        displayPath: typeof displayP === "string" ? displayP : undefined,
+      };
+    });
+    const fileOnly = actions.length > 0 && filePerms.every((f) => f !== null);
+    const fileItems: HitlFileRequestItem[] | undefined = fileOnly
+      ? filePerms.map((f, i) => ({
+          id: String(i),
+          ...(f as NonNullable<typeof f>),
+        }))
+      : undefined;
+
+    addHitlApproval({
+      requestId,
+      sessionId: ownerSessionId,
+      items,
+      actions,
+      ...(commandItems ? { commandItems } : {}),
+      ...(fileItems ? { fileItems } : {}),
+    });
+
     setHitlConfirming(null);
   });
 
@@ -280,18 +326,32 @@ export function useDeepAgentHitl() {
 
   const confirmPermission = (choice: PermissionChoice) => {
     if (!confirming) return;
-    const { requestId, actions, idx } = confirming;
+    const { requestId, actions, idx, effect, command } = confirming;
     send(
       requestId,
       actions.map((_, i) =>
         i === idx
-          ? {
-              id: String(i),
-              type: "approve" as const,
-              scope: choice.scope,
-              pathPattern: choice.pattern,
-              trustedDir: choice.trustedDir,
-            }
+          ? command
+            ? // Command confirm stage: the chosen pattern (exact/subcommand/
+              // command prefix) + apply-to scope drive the backend's command
+              // allow/deny memory. Commands have no path-based trustedDir.
+              {
+                id: String(i),
+                type: (effect === "deny" ? "reject" : "approve") as
+                  | "approve"
+                  | "reject",
+                scope: choice.scope,
+                commandPattern: choice.commandPattern,
+              }
+            : {
+                id: String(i),
+                type: (effect === "deny" ? "reject" : "approve") as
+                  | "approve"
+                  | "reject",
+                scope: choice.scope,
+                pathPattern: choice.pattern,
+                trustedDir: choice.trustedDir,
+              }
           : { id: String(i), type: "reject" as const },
       ),
     );
@@ -308,6 +368,105 @@ export function useDeepAgentHitl() {
     );
   };
 
+  // Kiro-style command queue: remember each Allow / Deny / Always decision,
+  // advance to the next undecided command, and only respond once every queued
+  // command is decided (the backend requires a full parallel decisions array).
+  const decideCommand = (
+    requestId: string,
+    itemId: string,
+    decision: "approve" | "reject",
+  ) => {
+    const updated = setHitlCommandDecision(requestId, itemId, {
+      type: decision,
+    });
+    if (!updated) return;
+    const commandItems = updated.commandItems ?? [];
+    const decisions = updated.commandDecisions ?? {};
+    const allDecided = commandItems.every((it) => decisions[it.id]);
+    if (!allDecided) return;
+    send(
+      requestId,
+      updated.actions.map((_, i) => ({
+        id: String(i),
+        type: decisions[String(i)]?.type ?? ("reject" as const),
+        scope: decisions[String(i)]?.scope,
+        commandPattern: decisions[String(i)]?.commandPattern,
+      })),
+    );
+  };
+
+  // "Always allow" / "Always deny" on a queued command opens the command
+  // confirm stage (command pattern + apply-to) for that entry.
+  const openCommandAlways = (
+    requestId: string,
+    itemId: string,
+    effect: "allow" | "deny",
+  ) => {
+    const cur = getHitlApprovals()[requestId];
+    const entry = cur?.commandItems?.find((c) => c.id === itemId);
+    if (!cur || !entry) return;
+    const idx = Number(itemId);
+    setHitlConfirming({
+      requestId,
+      actions: cur.actions,
+      idx,
+      toolName: String(cur.actions[idx]?.name ?? ""),
+      path: "",
+      command: entry.command,
+      effect,
+    });
+  };
+
+  // Kiro-style file queue: same semantics as the command queue, plus the
+  // "Always allow / Always deny" confirm stage (path pattern + apply-to).
+  const decideFile = (
+    requestId: string,
+    itemId: string,
+    decision: {
+      type: "approve" | "reject";
+      scope?: string;
+      pathPattern?: string;
+      trustedDir?: string;
+    },
+  ) => {
+    const updated = setHitlFileDecision(requestId, itemId, decision);
+    if (!updated) return;
+    const fileItems = updated.fileItems ?? [];
+    const decisions = updated.fileDecisions ?? {};
+    const allDecided = fileItems.every((it) => decisions[it.id]);
+    if (!allDecided) return;
+    send(
+      requestId,
+      updated.actions.map((_, i) => ({
+        id: String(i),
+        type: decisions[String(i)]?.type ?? "reject",
+        scope: decisions[String(i)]?.scope,
+        pathPattern: decisions[String(i)]?.pathPattern,
+        trustedDir: decisions[String(i)]?.trustedDir,
+      })),
+    );
+  };
+
+  const openAlways = (
+    requestId: string,
+    itemId: string,
+    effect: "allow" | "deny",
+  ) => {
+    const cur = getHitlApprovals()[requestId];
+    const entry = cur?.fileItems?.find((f) => f.id === itemId);
+    if (!cur || !entry) return;
+    const idx = Number(itemId);
+    setHitlConfirming({
+      requestId,
+      actions: cur.actions,
+      idx,
+      toolName: String(cur.actions[idx]?.name ?? ""),
+      path: entry.path,
+      displayPath: entry.displayPath,
+      effect,
+    });
+  };
+
   // Only render the approval that belongs to the currently displayed session.
   // When the user switches chat sessions, the other session's card disappears
   // here while its agent stays paused until that session's decision arrives.
@@ -322,14 +481,62 @@ export function useDeepAgentHitl() {
           toolName: confirming.toolName,
           path: confirming.path,
           displayPath: confirming.displayPath,
+          effect: confirming.effect,
+          command: confirming.command,
           onConfirm: confirmPermission,
           onCancel: () => setHitlConfirming(null),
+          onCancelAll: confirming
+            ? () => bulk(confirming.requestId, confirming.actions, "reject")
+            : undefined,
         }
       : undefined;
+
+  // Kiro permission-request presentation for shell commands: entries + live
+  // decisions, one queue item shown at a time by the card.
+  const commandApproval = activeApproval?.commandItems?.length
+    ? {
+        requestId: activeApproval.requestId,
+        entries: activeApproval.commandItems.map((it) => ({
+          ...it,
+          decision: activeApproval.commandDecisions?.[it.id],
+        })),
+        onDecide: (itemId: string, decision: "approve" | "reject") =>
+          decideCommand(activeApproval.requestId, itemId, decision),
+        onAlways: (entry: { id: string }, effect: "allow" | "deny") =>
+          openCommandAlways(activeApproval.requestId, entry.id, effect),
+        onCancel: () =>
+          bulk(activeApproval.requestId, activeApproval.actions, "reject"),
+      }
+    : undefined;
+
+  // Kiro generic permission panel for file tools: options-stage entries (Allow
+  // / Always allow / Deny / Always deny) with live queue decisions.
+  const fileApproval = activeApproval?.fileItems?.length
+    ? {
+        requestId: activeApproval.requestId,
+        entries: activeApproval.fileItems.map((it) => ({
+          id: it.id,
+          title: it.title,
+          scope: it.scope,
+          decision: activeApproval.fileDecisions?.[it.id]?.type as
+            | "approve"
+            | "reject"
+            | undefined,
+        })),
+        onDecide: (itemId: string, decision: "approve" | "reject") =>
+          decideFile(activeApproval.requestId, itemId, { type: decision }),
+        onAlways: (entry: { id: string }, effect: "allow" | "deny") =>
+          openAlways(activeApproval.requestId, entry.id, effect),
+        onCancel: () =>
+          bulk(activeApproval.requestId, activeApproval.actions, "reject"),
+      }
+    : undefined;
 
   return {
     active: Boolean(activeApproval),
     items: activeApproval?.items ?? [],
+    commandRequest: commandApproval,
+    fileRequest: fileApproval,
     bulkApprove: () =>
       activeApproval &&
       bulk(activeApproval.requestId, activeApproval.actions, "approve"),

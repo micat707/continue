@@ -37,6 +37,26 @@ export interface HitlPendingAction {
   displayPath?: string;
 }
 
+/** One shell-command approval entry (Kiro's permission-request model). */
+export interface HitlCommandRequestItem {
+  id: string;
+  /** Raw command string shown in the Kiro permission panel. */
+  command: string;
+  kind: "command" | "background";
+}
+
+/** One file-access approval entry (Kiro's generic PermissionRequestCard). */
+export interface HitlFileRequestItem {
+  id: string;
+  /** Kiro display title, e.g. "Read File" / "Write File". */
+  title: string;
+  scope: "read" | "write";
+  /** Original virtual path — used for trustedDir / permission memory. */
+  path: string;
+  /** Real absolute path — display only. */
+  displayPath?: string;
+}
+
 export interface HitlApprovalItem {
   id: string;
   label: string;
@@ -51,6 +71,22 @@ export interface HitlPendingApproval {
   sessionId: string | undefined;
   items: HitlApprovalItem[];
   actions: HitlPendingAction[];
+  /**
+   * Set when every action in this interrupt is a shell command / background
+   * process start. Rendered as Kiro's permission request panel (one queue item
+   * at a time, Allow / Deny) instead of the generic review card.
+   */
+  commandItems?: HitlCommandRequestItem[];
+  /** Decisions collected while walking the command queue. */
+  commandDecisions?: Record<string, HitlCommandDecision>;
+  /**
+   * Set when every action in this interrupt is a file-access tool. Rendered
+   * as Kiro's generic permission panel (Allow / Always allow / Deny / Always
+   * deny, queued one at a time; "Always …" opens the confirm stage).
+   */
+  fileItems?: HitlFileRequestItem[];
+  /** Decisions collected while walking the file queue. */
+  fileDecisions?: Record<string, HitlFileDecision>;
 }
 
 export interface HitlConfirming {
@@ -62,6 +98,10 @@ export interface HitlConfirming {
   path: string;
   /** Real absolute path — display only. */
   displayPath?: string;
+  /** Kiro confirm-stage effect: Always allow vs Always deny. */
+  effect?: "allow" | "deny";
+  /** Set when the confirm stage is for a SHELL COMMAND (not a file path). */
+  command?: string;
 }
 
 let approvals: Record<string, HitlPendingApproval> = {};
@@ -103,4 +143,60 @@ export function removeHitlApproval(requestId: string): void {
 export function setHitlConfirming(next: HitlConfirming | null): void {
   confirming = next;
   notify();
+}
+
+/**
+ * Record one command-queue decision (Allow / Deny / Always …) without
+ * responding yet; the hook responds once every queued command has a decision
+ * (Kiro shows the shell permission requests one at a time and never
+ * auto-rejects the rest).
+ */
+/** One collected decision for the command queue. "Always …" carries the
+ * chosen command pattern + apply-to scope for permission memory. */
+export interface HitlCommandDecision {
+  type: "approve" | "reject";
+  scope?: string;
+  /** Concrete allowlist/denylist entry, e.g. `git stash` (label `git stash *`). */
+  commandPattern?: string;
+}
+
+export function setHitlCommandDecision(
+  requestId: string,
+  itemId: string,
+  decision: HitlCommandDecision,
+): HitlPendingApproval | undefined {
+  const cur = approvals[requestId];
+  if (!cur) return undefined;
+  const next: HitlPendingApproval = {
+    ...cur,
+    commandDecisions: { ...(cur.commandDecisions ?? {}), [itemId]: decision },
+  };
+  approvals = { ...approvals, [requestId]: next };
+  notify();
+  return next;
+}
+
+/** One collected decision for the file queue (Allow / Deny / Always …). */
+export interface HitlFileDecision {
+  type: "approve" | "reject";
+  scope?: string;
+  pathPattern?: string;
+  trustedDir?: string;
+}
+
+/** Record one file-queue decision without responding yet. */
+export function setHitlFileDecision(
+  requestId: string,
+  itemId: string,
+  decision: HitlFileDecision,
+): HitlPendingApproval | undefined {
+  const cur = approvals[requestId];
+  if (!cur) return undefined;
+  const next: HitlPendingApproval = {
+    ...cur,
+    fileDecisions: { ...(cur.fileDecisions ?? {}), [itemId]: decision },
+  };
+  approvals = { ...approvals, [requestId]: next };
+  notify();
+  return next;
 }

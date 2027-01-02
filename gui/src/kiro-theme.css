@@ -636,12 +636,19 @@
   );
   --agent-interaction-panel-border: var(--vscode-input-border, #4a464f);
   --agent-interaction-panel-divider: var(--vscode-input-border, #4a464f);
-  --agent-interaction-panel-header-background: rgba(74, 70, 79, 0.15);
+  /* Kiro: hsl(from var(--agent-interaction-panel-border) h s l / .15) — the
+     header is tinted from the panel border (violet under Kiro Dark). */
+  --agent-interaction-panel-header-background: hsl(
+    from var(--agent-interaction-panel-border) h s l / 0.15
+  );
 
   background-color: var(--agent-interaction-panel-background);
   box-sizing: border-box;
   border-radius: var(--radius-md);
   border: 1px solid var(--agent-interaction-panel-border);
+  /* Kiro computes "Segoe WPC","Segoe UI" on the whole panel (CDP live);
+     ours inherited system-ui. VS Code's font family is exactly that stack. */
+  font-family: var(--vscode-font-family, "Segoe WPC", "Segoe UI", sans-serif);
   width: 100%;
   /* No min-width here on purpose: the chat column is a flex column, so any
      min-width on the card feeds back into the column's `min-width: auto`
@@ -671,6 +678,9 @@
   display: flex;
   gap: var(--spacing-md);
   padding: var(--spacing-md);
+  /* Fallback first: if relative color syntax is unavailable the declaration
+     keeps the previous neutral tint instead of going transparent. */
+  background-color: rgba(74, 70, 79, 0.15);
   background-color: var(--agent-interaction-panel-header-background);
   align-items: center;
 }
@@ -846,10 +856,115 @@
     5px 5px;
   background-repeat: no-repeat;
 }
+/* ---- Kiro permission request (shell command approval) ----
+   Values copied from kiro-ui-agent-chat/dist/style.css so the command
+   approval panel matches Kiro's real DOM/computed styles:
+   .permission-request-resource (2-line clamped monospace command preview +
+   More…/Less toggle), option groups split on each side of a 1px divider,
+   Allow (primary) / Deny (secondary) / outline variants. */
+.permission-request-resource {
+  position: relative;
+  margin-bottom: var(--spacing-lg);
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.5;
+}
+.permission-request-resource-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--vscode-editor-font-family);
+  line-clamp: 2;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.permission-request-resource[data-clamped="true"]
+  .permission-request-resource-text {
+  padding-right: 5.5em;
+}
+.permission-request-resource[data-expanded="true"]
+  .permission-request-resource-text {
+  display: block;
+  line-clamp: none;
+  -webkit-line-clamp: none;
+  max-height: 12lh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+.permission-request-resource-toggle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin: 0 var(--spacing-xs) var(--spacing-xxs) var(--spacing-md);
+  padding-inline: var(--spacing-md);
+}
+.permission-request-resource[data-expanded="true"]
+  .permission-request-resource-toggle {
+  position: static;
+  margin: var(--spacing-sm) 0 0;
+}
+.permission-request-command {
+  font-family: var(--vscode-editor-font-family);
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-textCodeBlock-background);
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 8lh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+}
+.permission-request-note {
+  margin: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--vscode-font-size);
+  line-height: 1.4;
+}
 .permission-request-actions {
   display: flex;
-  gap: var(--spacing-sm);
+  gap: var(--spacing-md);
   flex-wrap: wrap;
+  align-items: center;
+}
+.permission-request-option-group {
+  display: flex;
+  gap: var(--spacing-md);
+  flex-wrap: wrap;
+}
+.permission-request-option-divider {
+  align-self: stretch;
+  width: 1px;
+  background-color: var(--vscode-widget-border);
+}
+.permission-request-trailing {
+  display: flex;
+  gap: var(--spacing-xs);
+  margin-left: auto;
+}
+.permission-request-queue {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-sm);
+  margin-left: auto;
+}
+.permission-request-queue-count {
+  font-variant-numeric: tabular-nums;
+}
+.permission-request
+  .kiro-button[data-severity="default"][data-variant="outline"] {
+  border-color: var(--vscode-button-background);
+}
+/* Kiro live: the Path pattern select renders monospace 11px (Consolas),
+   padded 4px 6px with room for the chevron. */
+.permission-request .permission-request-pattern-select {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 11px;
+  padding: 4px 24px 4px 6px;
 }
 
 /* ---- Kiro "user_input" question card ----
@@ -1325,6 +1440,9 @@
   line-height: 16px;
   transition: background-color 0.1s;
   border: 1px solid var(--vscode-contrastBorder, transparent);
+  /* UA style gives <button> a hardcoded font; inherit the panel's
+     "Segoe WPC"/"Segoe UI" stack (Kiro live CDP). */
+  font-family: inherit;
   font-size: var(--button-font-size);
   gap: var(--spacing-xs);
   white-space: nowrap;
@@ -1419,7 +1537,9 @@
 
 .kiro-button[data-severity="negative"][data-variant="outline"] {
   --button-background: transparent;
-  border-color: var(--vscode-button-negativeBackground);
+  /* Kiro live: color(srgb 1 0.5 0.5 / 0.0936) — fainter than the
+     --vscode-button-negativeBackground token (0.125) that fills it. */
+  border-color: rgba(255, 128, 128, 0.094);
 }
 
 .kiro-button[disabled] {
@@ -1649,13 +1769,16 @@
 .kiro-lump-slot--reserved {
   /* Actual value is set inline by LumpSlot.tsx (measured content height). */
 }
-/* The in-flow streaming bar and the floating approval card must never both be
-   visible. Normally Chat.tsx hides the bar via hasPendingConfirmation, but a
-   DeepAgent HITL approval (deepAgentInterrupt) does not produce a toolCallState,
-   so that JS condition misses it and the bar's bottom edge peeks out from under
-   the card. Enforce "bar XOR card" here as well: when a floating review card is
-   present, hide the bar so the card sits flush above the input frame. */
-.kiro-lump-slot:has(.agent-interaction-panel) .kiro-stream-bar {
+/* The streaming "Working" bar and the floating approval card are the same
+   element type (.agent-interaction-panel), but they are NOT mutually exclusive
+   at the JS level: Chat.tsx hides the bar via hasPendingConfirmation, while a
+   DeepAgent HITL interrupt (deepAgentInterrupt) produces NO toolCallState, so
+   the condition misses it — CDP verified both rendered simultaneously with the
+   card overlapping the bar's top (its bottom strip peeking out under the card).
+   Enforce "card XOR bar" here: when a call-to-action card (permission / scope
+   dialog / user-input) is present in the slot, hide the streaming bar. */
+.kiro-lump-slot:has(.agent-interaction-panel[data-variant="call-to-action"])
+  .kiro-working-panel {
   display: none;
 }
 
@@ -1970,107 +2093,49 @@
 }
 
 /* ===========================================================================
-   Streaming bottom bar — Kiro-like "answering…" status (ISOLATED, easily
-   revertible). To remove, delete this block + the <div className="kiro-stream-bar">
-   block in Chat.tsx. Mirrors Kiro's .agent-interaction-panel-bottom-bar:
-   left = animated "正在回答中" status, right = a Stop/Cancel button.
+   Streaming "Working" bar — verbatim Kiro (CDP live capture of the streaming
+   panel): the SAME .agent-interaction-panel as the permission cards but with
+   NO data-variant (neutral 1px border, 40px tall) and only a bottom-bar:
+   left = .thinking-text "Working" (animated dots via ::after, Kiro's own
+   @keyframes thinking), right = small negative-outline Cancel button. The
+   panel + bottom-bar styles themselves come from the shared blocks above.
    =========================================================================== */
-.kiro-stream-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  /* Right padding tuned so the Stop button's right edge lines up vertically
-     with the Enter button below (whose effective inset inside the input frame
-     is ~14px), keeping the two right-hand buttons in one visual column. */
-  padding: 8px 10px 8px 12px;
-  /* Horizontal alignment is structural: the bar now lives inside the SAME
-     `px-2` wrapper as the GradientBorder input frame (see Chat.tsx), so no
-     margin is needed here — both boxes derive their inset from one container
-     and stay flush at any screen size / DPI. */
-  margin: 0 0 4px;
-  /* Kiro's interaction panel uses --vscode-input-border for its border (a
-     brighter, more visible line than --vscode-panel-border); reusing it keeps
-     the bar's frame consistent with the dialog box below and less washed-out. */
-  border: 1px solid var(--vscode-input-border, #4a464f);
-  border-radius: 8px;
-  background: var(--vscode-panel-background, #211d25);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+/* Kiro verbatim: .thinking-text[data-is-thinking=true]:after cycles
+   "" → "." → ".." → "..." every 1.5s. `content` animation works in Chromium. */
+.thinking-text[data-is-thinking="true"]::after {
+  animation: kiro-thinking linear 1.5s infinite;
+  content: "";
+  display: inline-block;
+  width: 1.5em;
 }
-.kiro-stream-bar__status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--vscode-foreground, #ffffff);
-}
-.kiro-stream-bar__pulse {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--vscode-focusBorder, #9e61ff);
-  animation: kiro-stream-pulse 1.1s ease-in-out infinite;
-}
-@keyframes kiro-stream-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.85);
+@keyframes kiro-thinking {
+  0% {
+    content: "";
+    opacity: 0;
+  }
+  25% {
+    content: ".";
+    opacity: 0.33;
   }
   50% {
-    opacity: 1;
-    transform: scale(1);
+    content: "..";
+    opacity: 0.66;
   }
-}
-.kiro-stream-bar__text {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
-  white-space: nowrap;
-}
-.kiro-stream-bar__dots {
-  display: inline-flex;
-  letter-spacing: -1px;
-}
-.kiro-stream-bar__dots i {
-  font-style: normal;
-  animation: kiro-stream-dot 1.2s infinite;
-}
-.kiro-stream-bar__dots i:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.kiro-stream-bar__dots i:nth-child(3) {
-  animation-delay: 0.4s;
-}
-@keyframes kiro-stream-dot {
-  0%,
-  60%,
-  100% {
-    opacity: 0.2;
-  }
-  30% {
+  75% {
+    content: "...";
     opacity: 1;
   }
+  to {
+    content: "";
+    opacity: 0;
+  }
 }
-.kiro-stream-bar__stop {
-  flex: 0 0 auto;
-  cursor: pointer;
-  font-size: 12px;
-  padding: 4px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--vscode-errorForeground, #f14c4c);
-  color: var(--vscode-errorForeground, #f14c4c);
-  background: transparent;
-}
-.kiro-stream-bar__stop:hover {
-  background: var(--vscode-errorForeground, #f14c4c);
-  color: #ffffff;
-}
+/* The Working panel keeps the SHARED .agent-interaction-panel margin-bottom
+   (8px): Kiro live-measured gap between the streaming bar and the input box is
+   exactly 8px (CDP: panelBottom 893 → inputTop 901, panelMarginBottom 8px).
+   A previous "margin-bottom: 0" override made the bar hug the input frame. */
 @media (prefers-reduced-motion: reduce) {
-  .kiro-stream-bar__pulse,
-  .kiro-stream-bar__dots i {
+  .thinking-text[data-is-thinking="true"]::after {
     animation: none;
   }
 }

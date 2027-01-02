@@ -38,6 +38,14 @@ export interface PermissionConfig {
    * still pauses for the human.
    */
   executeAllowlist: string[];
+  /**
+   * Command patterns that are PERMANENTLY BLOCKED (Kiro's "Always deny" for
+   * shell commands). A matching deny rule wins over the allowlist in every
+   * row; matching is prefix/first-token based like the allowlist but without
+   * the shell-metacharacter restriction (a deny pattern like `rm` must still
+   * match `rm -rf x`).
+   */
+  executeDenylist?: string[];
 }
 
 export const DEFAULT_PERMISSION_CONFIG: PermissionConfig = {
@@ -151,6 +159,8 @@ export interface MergedRules {
   trustedDirs: string[];
   /** Union of all layers' `executeAllowlist` entries (deduped). */
   executeAllowlist: string[];
+  /** Union of all layers' `executeDenylist` entries (deduped). */
+  executeDenylist: string[];
 }
 
 /**
@@ -182,9 +192,11 @@ export function mergeRules(
     });
     cfg.trustedDirs.forEach((d) => trustedDirs.add(d));
     (cfg.executeAllowlist ?? []).forEach((a) => allowlist.add(a));
+    (cfg.executeDenylist ?? []).forEach((a) => denylist.add(a));
   };
 
   const allowlist = new Set<string>();
+  const denylist = new Set<string>();
   apply(global, "global");
   apply(workspace, "workspace");
   apply(session, "session");
@@ -196,6 +208,7 @@ export function mergeRules(
     untrustSources,
     trustedDirs: [...trustedDirs],
     executeAllowlist: [...allowlist],
+    executeDenylist: [...denylist],
   };
 }
 
@@ -245,6 +258,32 @@ export function isSafeAllowlistedCommand(
   if (SHELL_METACHAR_RE.test(cmd)) return false;
   const lower = cmd.toLowerCase();
   return allowlist.some((entry) => {
+    const e = entry.trim();
+    if (!e) return false;
+    if (e.startsWith("/") && e.endsWith("/")) {
+      try {
+        return new RegExp(e.slice(1, -1)).test(cmd);
+      } catch {
+        return false;
+      }
+    }
+    const firstToken = lower.split(/\s+/)[0];
+    if (firstToken === e.toLowerCase()) return true;
+    return lower.startsWith(e.toLowerCase());
+  });
+}
+
+/**
+ * Match a command against the user-saved deny patterns (Kiro's "Always deny").
+ * Same entry semantics as the allowlist — `/regex/`, first-token, and prefix
+ * match — but WITHOUT the shell-metacharacter guard: a deny entry like `rm`
+ * must still match `rm -rf x` (denying more is never unsafe).
+ */
+export function isDeniedCommand(command: string, denylist: string[]): boolean {
+  const cmd = command.trim();
+  if (!cmd || !denylist || denylist.length === 0) return false;
+  const lower = cmd.toLowerCase();
+  return denylist.some((entry) => {
     const e = entry.trim();
     if (!e) return false;
     if (e.startsWith("/") && e.endsWith("/")) {
@@ -420,6 +459,11 @@ export function resolveExecuteAction(
     isDestructiveRootCommand(command, workspaceRealPaths, protectedPrefixes)
   ) {
     return "deny"; // catastrophic — never allow, even via the allowlist
+  }
+  // Kiro: "a matching deny rule wins in every row" — a user-saved deny
+  // pattern (Always deny) blocks the command before the allowlist is consulted.
+  if (command && isDeniedCommand(command, merged.executeDenylist)) {
+    return "deny";
   }
   if (command && isSafeAllowlistedCommand(command, merged.executeAllowlist)) {
     return "allow";

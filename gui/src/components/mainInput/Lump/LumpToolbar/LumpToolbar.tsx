@@ -22,6 +22,8 @@ import { EditToolbar } from "./EditToolbar";
 import { PendingApplyStatesToolbar } from "./PendingApplyStatesToolbar";
 import { PendingToolCallToolbar } from "./PendingToolCallToolbar";
 import { useDeepAgentHitl } from "./DeepAgentHitlToolbar";
+import { KiroPermissionRequestCard } from "./KiroPermissionRequestCard";
+import { KiroToolPermissionCard } from "./KiroToolPermissionCard";
 import { PermissionScopeDialog } from "./PermissionScopeDialog";
 import { ReviewChangesCard } from "./ReviewChangesCard";
 import { StreamingToolbar } from "./StreamingToolbar";
@@ -68,6 +70,8 @@ export function LumpToolbar() {
   const {
     active: hitlActive,
     items: hitlItems,
+    commandRequest: hitlCommandRequest,
+    fileRequest: hitlFileRequest,
     bulkApprove: hitlBulkApprove,
     bulkReject: hitlBulkReject,
     scopeRequest: hitlScopeRequest,
@@ -262,19 +266,36 @@ export function LumpToolbar() {
   // mounted even if isStreaming is still true. (Same rationale as the
   // PendingToolCallToolbar branch above it.)
   if (hitlActive) {
-    // Command approvals read differently from path approvals — show a title
-    // that says what is actually being granted. Covers both foreground
-    // `execute` (执行命令) and background `control_process` start (启动后台进程).
-    const isCommandRequest = hitlItems.some(
-      (it) => it.label === "执行命令" || it.label === "启动后台进程",
-    );
+    // Kiro permission-request panel for shell commands / background process
+    // starts: "Your approval is required to continue: <command>", monospace
+    // command preview (2-line clamp + More…/Less), Allow (primary) + Deny
+    // (secondary) separated by a divider, queued one command at a time.
+    if (hitlCommandRequest) {
+      return (
+        <KiroPermissionRequestCard
+          entries={hitlCommandRequest.entries}
+          onDecide={hitlCommandRequest.onDecide}
+          onAlways={hitlCommandRequest.onAlways}
+          onCancel={hitlCommandRequest.onCancel}
+        />
+      );
+    }
+    // Kiro generic permission panel for file tools: options stage
+    // (Allow / Always allow / Deny / Always deny), queued one request at a
+    // time; "Always …" opens the confirm stage (PermissionScopeDialog above).
+    if (hitlFileRequest) {
+      return (
+        <KiroToolPermissionCard
+          entries={hitlFileRequest.entries}
+          onDecide={hitlFileRequest.onDecide}
+          onAlways={hitlFileRequest.onAlways}
+          onCancel={hitlFileRequest.onCancel}
+        />
+      );
+    }
     return (
       <ReviewChangesCard
-        title={
-          isCommandRequest
-            ? "DeepAgent 请求执行命令（需要你的授权）"
-            : "DeepAgent 请求访问工作区外的文件（需要你的授权）"
-        }
+        title="DeepAgent 请求访问工作区外的文件（需要你的授权）"
         items={hitlItems}
         bulkAcceptLabel="全部接受"
         onBulkAccept={hitlBulkApprove}

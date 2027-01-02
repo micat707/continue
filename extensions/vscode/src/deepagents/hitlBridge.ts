@@ -33,6 +33,8 @@ export type HitlDecision = {
   pathPattern?: "full" | "parent" | "all";
   /** Directory (or `**`) that should be remembered as trusted. */
   trustedDir?: string;
+  /** Command confirm stage: concrete allowlist/denylist entry (e.g. `git stash`). */
+  commandPattern?: string;
 };
 
 let protocol: VsCodeWebviewProtocol | null = null;

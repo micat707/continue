@@ -981,57 +981,69 @@ export function Chat() {
                  `px-2` container as the GradientBorder input frame, so the
                  bar's edges line up pixel-perfect with the input frame — an
                  inner `px-2` would double-inset the bar by 8px. */
-              <div className="kiro-stream-bar">
-                <div className="kiro-stream-bar__status">
-                  <span className="kiro-stream-bar__pulse" aria-hidden />
-                  <span
-                    className="kiro-stream-bar__text"
-                    data-is-thinking="true"
-                  >
-                    {isApplyingState ? "正在应用更改" : "正在回答中"}
-                    <span className="kiro-stream-bar__dots" aria-hidden>
-                      <i>.</i>
-                      <i>.</i>
-                      <i>.</i>
-                    </span>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="kiro-stream-bar__stop"
-                  onClick={() => {
-                    void dispatch(cancelStream());
-                    if (isApplyingState) {
-                      // Abort EVERY in-flight apply of this session: cancel
-                      // the owning tool calls (so the later "closed" events
-                      // don't resume the LLM), then reject each diff with
-                      // its real streamId — the empty-payload rejectDiff
-                      // used before fell back to the wrong file and never
-                      // closed the apply state, leaving the status bar
-                      // stuck on 正在应用更改.
-                      const streamingStates =
-                        selectApplyStatesForCurrentSession(
-                          reduxStore.getState(),
-                        ).filter((s) => s.status === "streaming");
-                      streamingStates.forEach((applyState) => {
-                        if (applyState.toolCallId) {
-                          dispatch(
-                            cancelToolCall({
+              /* Kiro live (CDP): the streaming status is the SAME
+                 .agent-interaction-panel as the permission cards, but with NO
+                 data-variant (neutral 1px #4a464f border, 40px tall) and only
+                 a .agent-interaction-panel-bottom-bar: left =
+                 .thinking-text "Working" (animated dots via ::after), right =
+                 a small negative-outline Cancel button. Lives INSIDE the main
+                 input's reserved LumpSlot (see ContinueInputBox aboveInput):
+                 the slot grows once when the tallest phase first appears and
+                 every later bar/card swap happens inside the reserved space,
+                 so the conversation is never shoved up/down mid-turn. NO extra
+                 horizontal wrapper here: LumpSlot sits inside the same
+                 `px-2` container as the GradientBorder input frame, so the
+                 bar's edges line up pixel-perfect with the input frame — an
+                 inner `px-2` would double-inset the bar by 8px. */
+              <div className="agent-interaction-panel kiro-working-panel">
+                <div className="agent-interaction-panel-bottom-bar">
+                  <div className="kiro-working-label">
+                    <div className="thinking-text" data-is-thinking="true">
+                      Working
+                    </div>
+                  </div>
+                  <div className="agent-interaction-panel-actions">
+                    <button
+                      type="button"
+                      className="kiro-button"
+                      data-variant="outline"
+                      data-severity="negative"
+                      data-size="small"
+                      onClick={() => {
+                        void dispatch(cancelStream());
+                        if (isApplyingState) {
+                          // Abort EVERY in-flight apply of this session: cancel
+                          // the owning tool calls (so the later "closed" events
+                          // don't resume the LLM), then reject each diff with
+                          // its real streamId — the empty-payload rejectDiff
+                          // used before fell back to the wrong file and never
+                          // closed the apply state, leaving the status bar
+                          // stuck on 正在应用更改.
+                          const streamingStates =
+                            selectApplyStatesForCurrentSession(
+                              reduxStore.getState(),
+                            ).filter((s) => s.status === "streaming");
+                          streamingStates.forEach((applyState) => {
+                            if (applyState.toolCallId) {
+                              dispatch(
+                                cancelToolCall({
+                                  toolCallId: applyState.toolCallId,
+                                }),
+                              );
+                            }
+                            ideMessenger.post("rejectDiff", {
+                              filepath: applyState.filepath ?? "",
+                              streamId: applyState.streamId,
                               toolCallId: applyState.toolCallId,
-                            }),
-                          );
+                            });
+                          });
                         }
-                        ideMessenger.post("rejectDiff", {
-                          filepath: applyState.filepath ?? "",
-                          streamId: applyState.streamId,
-                          toolCallId: applyState.toolCallId,
-                        });
-                      });
-                    }
-                  }}
-                >
-                  停止
-                </button>
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : undefined
           }

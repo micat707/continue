@@ -84,6 +84,7 @@ import {
   type MergedRules,
 } from "./permissions";
 import {
+  addExecuteRule,
   addTrustedDir,
   loadGlobalConfig,
   loadWorkspaceConfig,
@@ -540,6 +541,11 @@ async function buildSessionRuntime(
     trustedDirs: [],
     trustRules: [],
     untrustRules: [],
+    // Command rules remembered from "Always allow / Always deny" on the shell
+    // approval card (session layer, ephemeral). Workspace/user scope persists
+    // via permissionStore.addExecuteRule.
+    executeAllowlist: [],
+    executeDenylist: [],
   };
 
   // Expose this session's permission memory: register a per-session handle (so
@@ -1911,6 +1917,33 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
           let policyPersisted = false;
           decisions.forEach((d, i) => {
             const req = payload?.actionRequests?.[i];
+            const name = String(req?.name ?? "");
+            // Shell-command approvals carry a commandPattern from the confirm
+            // stage (exact / subcommand / command prefix) instead of a path.
+            // Remember it in the command allow/deny lists; workspace/user
+            // scope also persists to .king/settings.json (Kiro's Apply to).
+            const commandPattern =
+              typeof d?.commandPattern === "string" ? d.commandPattern : "";
+            if (commandPattern) {
+              const scope = d?.scope ?? "session";
+              if (d?.type === "approve") {
+                if (!sessionPolicy.executeAllowlist.includes(commandPattern)) {
+                  sessionPolicy.executeAllowlist.push(commandPattern);
+                }
+                if (scope === "workspace" || scope === "user") {
+                  addExecuteRule(scope, "allow", commandPattern);
+                }
+              } else {
+                if (!sessionPolicy.executeDenylist.includes(commandPattern)) {
+                  sessionPolicy.executeDenylist.push(commandPattern);
+                }
+                if (scope === "workspace" || scope === "user") {
+                  addExecuteRule(scope, "deny", commandPattern);
+                }
+              }
+              policyPersisted = true;
+              return;
+            }
             const p = req?.args?.file_path ?? req?.args?.path;
             if (typeof p !== "string") return;
             // Kiro's confirm stage sends the chosen path pattern (`**`, parent
@@ -1930,7 +1963,10 @@ You are a helpful coding assistant. Use the filesystem tools when needed.`,
                 approvePath(approvedPaths, trustedDir);
               }
             } else {
-              deniedPaths.add(normalizePath(p));
+              // "Always deny" confirms on the trusted subtree (path pattern),
+              // so block the whole remembered dir — not just the triggering
+              // file — matching Kiro's persistent deny semantics.
+              deniedPaths.add(normalizePath(trustedDir));
             }
           });
           if (policyPersisted) recomputePolicy();

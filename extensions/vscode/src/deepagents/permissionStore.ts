@@ -47,6 +47,7 @@ async function readConfigFile(file: string): Promise<PermissionConfig | null> {
       trustRules: parsed.trustRules ?? [],
       untrustRules: parsed.untrustRules ?? [],
       executeAllowlist: parsed.executeAllowlist ?? [],
+      executeDenylist: parsed.executeDenylist ?? [],
     };
   } catch {
     return null;
@@ -94,6 +95,10 @@ export async function loadGlobalConfigAsync(): Promise<PermissionConfig> {
       ...base.executeAllowlist,
       ...(user.executeAllowlist ?? []),
     ],
+    executeDenylist: [
+      ...(base.executeDenylist ?? []),
+      ...(user.executeDenylist ?? []),
+    ],
   };
 }
 
@@ -119,6 +124,7 @@ function readConfigFileSync(file: string): PermissionConfig | null {
       trustRules: parsed.trustRules ?? [],
       untrustRules: parsed.untrustRules ?? [],
       executeAllowlist: parsed.executeAllowlist ?? [],
+      executeDenylist: parsed.executeDenylist ?? [],
     };
   } catch {
     return null;
@@ -137,6 +143,10 @@ export function loadGlobalConfig(): PermissionConfig {
       ...base.executeAllowlist,
       ...(user.executeAllowlist ?? []),
     ],
+    executeDenylist: [
+      ...(base.executeDenylist ?? []),
+      ...(user.executeDenylist ?? []),
+    ],
   };
 }
 
@@ -154,6 +164,34 @@ export function addTrustedDir(scope: "workspace" | "user", dir: string): void {
   const current = scope === "user" ? loadGlobalConfig() : loadWorkspaceConfig();
   const next = current ? clone(current) : clone(DEFAULT_PERMISSION_CONFIG);
   if (!next.trustedDirs.includes(dir)) next.trustedDirs.push(dir);
+  if (scope === "user") void writeGlobalConfig(next);
+  else void writeWorkspaceConfig(next);
+}
+
+/**
+ * Persist a command rule chosen in the command confirm stage (Kiro's "Always
+ * allow / Always deny" for shell commands): `kind` selects the allowlist or
+ * the denylist in the scope's `.king/settings.json`.
+ */
+export function addExecuteRule(
+  scope: "workspace" | "user",
+  kind: "allow" | "deny",
+  entry: string,
+): void {
+  if (!entry) return;
+  const current = scope === "user" ? loadGlobalConfig() : loadWorkspaceConfig();
+  const next = current ? clone(current) : clone(DEFAULT_PERMISSION_CONFIG);
+  if (kind === "allow") {
+    next.executeAllowlist = next.executeAllowlist ?? [];
+    if (!next.executeAllowlist.includes(entry)) {
+      next.executeAllowlist.push(entry);
+    }
+  } else {
+    next.executeDenylist = next.executeDenylist ?? [];
+    if (!next.executeDenylist.includes(entry)) {
+      next.executeDenylist.push(entry);
+    }
+  }
   if (scope === "user") void writeGlobalConfig(next);
   else void writeWorkspaceConfig(next);
 }
