@@ -341,6 +341,25 @@ E2E 过程中**暴露并修复的真实功能 bug**（均非样式问题，光�
 
 CDP 操作坑补充：`_send_ours.js` 报 `NO FOCUSED CHAT WEBVIEW` 且 webview `visibilityState=hidden` 时，不是定位错 iframe，而是 Electron 窗口未激活——先用 Win32 `SetForegroundWindow` 激活 `[Extension Development Host]` 窗口再发；通用真实点击脚本 `_click_text.js "文本"` 可复用于授权卡/确认弹窗。
 
+### 2027-01-02 辅助栏快拖右缘偏离：本质归因与升级决策依据
+
+现象：快速拖动辅助栏 sash 时，右侧偶发露出一条空白带（内容右缘落后于物理边缘），拖得越快越明显；Kiro、CodeBuddy 同代底座亦有不同程度表现。
+
+已对齐 Kiro 的应用层实现（保留）：
+
+- `vscode/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts`：Kiro 主题不设 `sideBar.border`，我方用户设置 `"sideBar.border": "#00000000"` 是全透明但 truthy 色，会占 1px 透明边框使 iframe 偏移 1px。新增 `getBorderColor()` 用 `Color.Format.CSS.parse()` + `isTransparent()` 把透明色视为无边框，与 Kiro `border-width:0` 对齐。
+- `continue/gui/src/kiro-theme.css`：`.kiro-code-block` 对齐 Kiro bundle 的 `contentVisibility:"auto", containIntrinsicSize:"auto 200px"`；`.kiro-chat-scroll > *` 加 `contain: layout style`（无 placeholder 高度跳变）。
+
+CDP 实证（`_essence_probe.js` / `_resize_event_probe.js`，同口径 300px / 4ms×40 步）：
+
+- 几何层完全一致：两边 `iframe.right == aux.right`（maxGap=0），输入区相对 webview 右缘内缩恒定（Kiro 8px / 我方 17px）。偏差全部来自 webview `innerWidth` 落后 `aux.width`（OOPIF 跨进程 IPC 固有延迟，2~3 帧）。
+- 同口径滞后：Kiro `maxLag 23px / avg 3.6px`，我方 `maxLag 98~143px / avg 19~24px`。
+- **A/B 证伪「DOM 规模/重排慢」**：我方 `display:none` 隐藏整个消息列表仍 `128px / 19.9px`（无改善）；Kiro 注入 1400 节点（总 5927）仍 `22px / 2.6px`（无恶化）。iframe 挂载属性、容器链 CSS、`--enable-features` 两边亦几乎逐字一致。
+- **本质 = resize 派发颗粒度**：主窗口拖动节奏两边相同（aux 变化 Kiro 11 次 / 我方 10 次），但 webview 收到 resize 为 Kiro 50 次（~43Hz、每步 ~7px） vs 我方 10 次（~17Hz、每步 ~30px）。偏差像素 = 每帧位移 × 固有延迟帧数，Kiro 把尺寸变化切碎平滑推进，把同样的 2~3 帧延迟摊薄到肉眼无感。`webviewElement.ts:430` iframe 为纯 `width:100%` 无 JS 尺寸同步，故该颗粒度由 Chromium OOPIF 视觉属性同步管线决定，非 workbench 源码。
+- **版本归因**：Kiro Electron 44.4.3 / Chrome 152 / V8 15.2；我方 Electron 42.7.0 / Chrome 148 / V8 14.8。唯一系统性差异是底座新两代。
+
+降级说明与决策：应用层无法改变 IPC 派发颗粒度；升级 Electron 42→44 对症、大概率可把滞后收敛到 Kiro 量级（~20px 瞬时、非归零，Kiro 自身仍有 23px），但属换底座级别重投入（Node ABI / 原生模块 / 工作台回归），列为独立升级项，不为单一视觉细节单独启动。
+
 ---
 
 #kiro #cdp #permission #hitl #对齐
